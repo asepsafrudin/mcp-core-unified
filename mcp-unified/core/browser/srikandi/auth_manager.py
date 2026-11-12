@@ -334,10 +334,16 @@ class SrikandiAuthManager:
                 await context.close()
                 await browser.close()
 
-    async def login_headless(self, profile_id: str = "default", otp_code: Optional[str] = None) -> Dict[str, Any]:
+    async def login_headless(
+        self,
+        profile_id: str = "default",
+        otp_code: Optional[str] = None,
+        wait_for_otp: bool = False,
+        otp_timeout: int = 180,
+    ) -> Dict[str, Any]:
         """
         Melakukan login otomatis headless menggunakan username & password profil.
-        Mendukung pemecahan CAPTCHA otomatis dan injeksi OTP kode jika diberikan.
+        Mendukung pemecahan CAPTCHA otomatis dan injeksi OTP kode (langsung atau mode tunggu two-step).
         Menyimpan session state ke JSON jika berhasil.
         """
         profile = self.get_profile(profile_id)
@@ -557,6 +563,35 @@ class SrikandiAuthManager:
                     # Cek apakah akun memerlukan kode OTP (MFA)
                     otp_inp = page.locator('input[placeholder*="Kode OTP" i], input[name="code"] >> visible=true').first
                     if await otp_inp.is_visible(timeout=3000):
+                        if not otp_code and wait_for_otp:
+                            otp_file = self.get_session_file(profile_id).parent / f"otp_{profile_id}.txt"
+                            if otp_file.exists():
+                                otp_file.unlink()
+                            logger.info(
+                                f"WAITING_FOR_OTP: Halaman OTP siap. Menunggu kode OTP di {otp_file} (maks {otp_timeout}s)..."
+                            )
+                            print(f"WAITING_FOR_OTP:{otp_file}", flush=True)
+                            deadline = asyncio.get_event_loop().time() + otp_timeout
+                            while asyncio.get_event_loop().time() < deadline:
+                                if otp_file.exists():
+                                    raw_code = otp_file.read_text(encoding="utf-8").strip()
+                                    if raw_code:
+                                        otp_code = raw_code
+                                        try:
+                                            otp_file.unlink()
+                                        except OSError:
+                                            pass
+                                        break
+                                await asyncio.sleep(0.5)
+                            if not otp_code:
+                                return {
+                                    "success": False,
+                                    "requires_otp": True,
+                                    "profile_id": profile_id,
+                                    "current_url": page.url,
+                                    "error": f"Timeout {otp_timeout}s menunggu input OTP di {otp_file}."
+                                }
+
                         if otp_code:
                             logger.info(f"Mengisi kode OTP ({otp_code}) untuk akun '{profile_id}'...")
                             await otp_inp.click()
@@ -580,13 +615,18 @@ class SrikandiAuthManager:
                                     if (btn) btn.click();
                                 }""")
                                 
-                            # Poll up to 12 detik untuk verifikasi & redirect dashboard / token
-                            for _ in range(12):
+                            # Poll up to 15 detik untuk verifikasi & redirect penuh ke dashboard (/beranda)
+                            for _ in range(15):
                                 await asyncio.sleep(1)
                                 has_token = await page.evaluate("""() => {
                                     return !!(localStorage.getItem('@secure.s.access_token') || localStorage.getItem('token') || localStorage.getItem('access_token'));
                                 }""")
-                                if "/auth/login" not in page.url or has_token:
+                                if "/auth/" not in page.url and has_token:
+                                    try:
+                                        await page.wait_for_load_state("networkidle", timeout=10000)
+                                    except Exception:
+                                        pass
+                                    await asyncio.sleep(2)
                                     session_file = self.get_session_file(profile_id)
                                     await context.storage_state(path=str(session_file))
                                     logger.info(f"Login headless dengan OTP berhasil. Sesi tersimpan di: {session_file}")
