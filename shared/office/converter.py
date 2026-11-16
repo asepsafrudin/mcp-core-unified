@@ -10,8 +10,10 @@ import tempfile
 
 
 def convert_to_pdf(
-    input_path: str,
-    output_path: Optional[str] = None
+    input_path: Optional[str] = None,
+    output_path: Optional[str] = None,
+    file_path: Optional[str] = None,
+    **kwargs: Any,
 ) -> Dict[str, Any]:
     """
     Mengonversi berkas DOCX atau XLSX ke PDF menggunakan LibreOffice headless.
@@ -19,12 +21,20 @@ def convert_to_pdf(
     Args:
         input_path: Jalur berkas masukan (.docx, .xlsx, .pptx)
         output_path: Jalur berkas keluaran .pdf (default: nama sama dengan ekstensi .pdf)
+        file_path: Alias untuk input_path
         
     Returns:
         Status konversi dan jalur PDF hasil
     """
     try:
-        input_file = Path(input_path)
+        source_path = input_path or file_path
+        if not source_path:
+            return {
+                'success': False,
+                'error': 'Jalur berkas masukan (input_path/file_path) wajib diberikan.'
+            }
+
+        input_file = Path(source_path)
         
         if not input_file.exists():
             return {

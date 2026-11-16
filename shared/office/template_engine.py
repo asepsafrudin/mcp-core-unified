@@ -3,14 +3,16 @@ Pustaka Bersama: Rendering Template Word (.docx) berbasis docxtpl / Jinja2
 Murni logika tanpa dependensi server MCP.
 """
 from pathlib import Path
-from typing import Dict, Any
+from typing import Dict, Any, Optional
 from docxtpl import DocxTemplate
 
 
 def render_docx_template(
     template_path: str,
     output_path: str,
-    context: Dict[str, Any]
+    context: Optional[Dict[str, Any]] = None,
+    context_data: Optional[Dict[str, Any]] = None,
+    **kwargs: Any,
 ) -> Dict[str, Any]:
     """
     Merender template DOCX menggunakan docxtpl dengan variabel konteks data.
@@ -19,11 +21,13 @@ def render_docx_template(
         template_path: Jalur berkas template .docx
         output_path: Jalur berkas hasil render .docx
         context: Kamus (dict) berisi variabel konteks pengganti template
+        context_data: Alias untuk context
         
     Returns:
         Dict status keberhasilan, jalur keluaran, dan pesan
     """
     try:
+        ctx = context if context is not None else (context_data if context_data is not None else {})
         t_path = Path(template_path).expanduser().resolve()
         o_path = Path(output_path).expanduser().resolve()
         
@@ -36,7 +40,7 @@ def render_docx_template(
         o_path.parent.mkdir(parents=True, exist_ok=True)
         
         doc = DocxTemplate(str(t_path))
-        doc.render(context)
+        doc.render(ctx)
         doc.save(str(o_path))
         
         return {
