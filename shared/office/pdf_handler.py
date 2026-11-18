@@ -31,9 +31,10 @@ def extract_text_pdf(
             
             start_page = page_range[0] - 1 if page_range else 0
             end_page = page_range[1] if page_range else num_pages
-            
+
+            max_pages = 50
             start_page = max(0, start_page)
-            end_page = min(num_pages, end_page)
+            end_page = min(num_pages, end_page, start_page + max_pages)
             
             extracted_text = []
             for page_num in range(start_page, end_page):
@@ -63,9 +64,10 @@ def extract_text_pdf(
                     
                     start_page = page_range[0] - 1 if page_range else 0
                     end_page = page_range[1] if page_range else num_pages
-                    
+
+                    max_pages = 50
                     start_page = max(0, start_page)
-                    end_page = min(num_pages, end_page)
+                    end_page = min(num_pages, end_page, start_page + max_pages)
                     
                     extracted_text = []
                     for page_num in range(start_page, end_page):
