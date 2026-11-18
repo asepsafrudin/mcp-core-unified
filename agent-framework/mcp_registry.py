@@ -108,6 +108,18 @@ class DynamicMCPRegistry:
                 "gdrive_list_files", "gdrive_get_file_info", "gdrive_download_file",
             ]
             return [self.get_unified_stdio_tool(allowed_tools=allowed)]
+        elif profile == "satria_kantor":
+            allowed = [
+                "query_db", "knowledge_search", "memory_search",
+                "vane_legal_search", "legal_evaluate_doctrine", "legal_analyze_dependencies",
+                "universal_document_extract",
+            ]
+            return [self.get_unified_stdio_tool(allowed_tools=allowed)]
+        elif profile == "hasanah_ghs":
+            allowed = [
+                "memory_search", "memory_save", "vane_search",
+            ]
+            return [self.get_unified_stdio_tool(allowed_tools=allowed)]
         elif profile == "admin":
             allowed = [
                 "memory_save", "memory_search", "memory_list",

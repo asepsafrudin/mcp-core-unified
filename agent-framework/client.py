@@ -9,15 +9,14 @@ from __future__ import annotations
 import os
 import sys
 from enum import Enum
-from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, List, Optional
 
 # Ensure official agent_framework from site-packages is loaded (prevent local shadowing)
 if "agent_framework" not in sys.modules or not getattr(sys.modules["agent_framework"], "__file__", "").endswith("site-packages/agent_framework/__init__.py"):
     _saved_path = list(sys.path)
     try:
         sys.path = [p for p in sys.path if p != '/home/aseps/MCP/core' and not p.endswith('/core')]
-        import agent_framework
+        import agent_framework  # noqa: F401
     finally:
         sys.path = _saved_path
 
@@ -40,6 +39,9 @@ class SupportedProvider(str, Enum):
     GEMINI = "gemini"
     OPENAI = "openai"
     ANTHROPIC = "anthropic"
+    GROQ = "groq"
+    DEEPSEEK = "deepseek"
+    OPENROUTER = "openrouter"
 
 
 class ModelClientFactory:
@@ -93,6 +95,24 @@ class ModelClientFactory:
             api_key = kwargs.get("api_key") or os.getenv("ANTHROPIC_API_KEY")
             model = model_name or os.getenv("ANTHROPIC_MODEL", "claude-3-5-sonnet-20241022")
             return AnthropicClient(api_key=api_key, model=model, **kwargs)
+
+        elif provider == SupportedProvider.GROQ:
+            api_key = kwargs.pop("api_key", None) or os.getenv("GROQ_API_KEY_BOT_WHATSAPP") or os.getenv("GROQ_API_KEY")
+            base_url = kwargs.pop("base_url", None) or "https://api.groq.com/openai/v1"
+            model = model_name or os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
+            return OpenAIChatClient(api_key=api_key, base_url=base_url, model=model, **kwargs)
+
+        elif provider == SupportedProvider.DEEPSEEK:
+            api_key = kwargs.pop("api_key", None) or os.getenv("DEEPSEEK_API_KEY")
+            base_url = kwargs.pop("base_url", None) or "https://api.deepseek.com"
+            model = model_name or os.getenv("DEEPSEEK_MODEL", "deepseek-chat")
+            return OpenAIChatClient(api_key=api_key, base_url=base_url, model=model, **kwargs)
+
+        elif provider == SupportedProvider.OPENROUTER:
+            api_key = kwargs.pop("api_key", None) or os.getenv("OPENROUTER_API_KEY")
+            base_url = kwargs.pop("base_url", None) or "https://openrouter.ai/api/v1"
+            model = model_name or os.getenv("OPENROUTER_CHAT_MODEL", "google/gemini-2.5-flash")
+            return OpenAIChatClient(api_key=api_key, base_url=base_url, model=model, **kwargs)
 
         raise ValueError(f"Unsupported provider: {provider}")
 
