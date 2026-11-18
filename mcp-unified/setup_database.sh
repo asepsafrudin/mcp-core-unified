@@ -1,1 +1,0 @@
-/home/aseps/MCP/deployments/services/database/engine.sh

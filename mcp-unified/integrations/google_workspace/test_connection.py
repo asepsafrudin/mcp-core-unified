@@ -1,1 +1,0 @@
-/home/aseps/MCP/deployments/services/google/test_connection.py

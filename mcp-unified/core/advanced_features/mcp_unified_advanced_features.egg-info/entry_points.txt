@@ -1,2 +1,0 @@
-[console_scripts]
-advanced-features = mcp_unified.core.advanced_features.cli:main
