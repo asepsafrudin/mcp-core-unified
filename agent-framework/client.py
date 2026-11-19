@@ -23,7 +23,7 @@ if "agent_framework" not in sys.modules or not getattr(sys.modules["agent_framew
 from agent_framework import Agent
 from agent_framework.ollama import OllamaChatClient
 from agent_framework.gemini import GeminiChatClient
-from agent_framework.openai import OpenAIChatClient
+from agent_framework.openai import OpenAIChatClient, OpenAIChatCompletionClient
 from agent_framework.anthropic import AnthropicClient
 
 # Ensure environment variables are loaded
@@ -100,19 +100,19 @@ class ModelClientFactory:
             api_key = kwargs.pop("api_key", None) or os.getenv("GROQ_API_KEY_BOT_WHATSAPP") or os.getenv("GROQ_API_KEY")
             base_url = kwargs.pop("base_url", None) or "https://api.groq.com/openai/v1"
             model = model_name or os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
-            return OpenAIChatClient(api_key=api_key, base_url=base_url, model=model, **kwargs)
+            return OpenAIChatCompletionClient(api_key=api_key, base_url=base_url, model=model, **kwargs)
 
         elif provider == SupportedProvider.DEEPSEEK:
             api_key = kwargs.pop("api_key", None) or os.getenv("DEEPSEEK_API_KEY")
             base_url = kwargs.pop("base_url", None) or "https://api.deepseek.com"
             model = model_name or os.getenv("DEEPSEEK_MODEL", "deepseek-chat")
-            return OpenAIChatClient(api_key=api_key, base_url=base_url, model=model, **kwargs)
+            return OpenAIChatCompletionClient(api_key=api_key, base_url=base_url, model=model, **kwargs)
 
         elif provider == SupportedProvider.OPENROUTER:
             api_key = kwargs.pop("api_key", None) or os.getenv("OPENROUTER_API_KEY")
             base_url = kwargs.pop("base_url", None) or "https://openrouter.ai/api/v1"
             model = model_name or os.getenv("OPENROUTER_CHAT_MODEL", "google/gemini-2.5-flash")
-            return OpenAIChatClient(api_key=api_key, base_url=base_url, model=model, **kwargs)
+            return OpenAIChatCompletionClient(api_key=api_key, base_url=base_url, model=model, **kwargs)
 
         raise ValueError(f"Unsupported provider: {provider}")
 
