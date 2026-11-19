@@ -12,14 +12,22 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 PYTHON_BIN = sys.executable
 
+def _resolve_test_script(name: str) -> Path:
+    primary = REPO_ROOT / "scripts" / name
+    if primary.exists():
+        return primary
+    archived = REPO_ROOT / "scripts" / "archive" / "tests" / name
+    return archived if archived.exists() else primary
+
+
 TESTS = [
     ("Fase 1: Core Scaffolding", REPO_ROOT / "core" / "agent-framework" / "test_maf_core.py"),
     ("Fase 2: Bidirectional MCP & Code Agent", REPO_ROOT / "core" / "agent-framework" / "test_maf_phase2.py"),
     ("Advanced: Security, Persistence & Multi-Vendor", REPO_ROOT / "core" / "agent-framework" / "test_maf_advanced.py"),
     ("Dual-Track Legal & Dynamic Prompt Builder", REPO_ROOT / "core" / "agent-framework" / "test_prompt_builder.py"),
-    ("Track A Engine: Legislative Drafting (Ditjen PP)", REPO_ROOT / "scripts" / "test_task133_fase2_track_a.py"),
-    ("Track B Engine: Legal Counsel & Advocacy (BPHN)", REPO_ROOT / "scripts" / "test_task133_fase3_track_b.py"),
-    ("E2E Integration: Dual-Track Legal Agent di atas MAF", REPO_ROOT / "scripts" / "test_task133_dual_track_legal_maf.py"),
+    ("Track A Engine: Legislative Drafting (Ditjen PP)", _resolve_test_script("test_task133_fase2_track_a.py")),
+    ("Track B Engine: Legal Counsel & Advocacy (BPHN)", _resolve_test_script("test_task133_fase3_track_b.py")),
+    ("E2E Integration: Dual-Track Legal Agent di atas MAF", _resolve_test_script("test_task133_dual_track_legal_maf.py")),
 ]
 
 
