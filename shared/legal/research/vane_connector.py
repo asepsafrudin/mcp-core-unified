@@ -20,7 +20,7 @@ import re
 import os
 import asyncio
 import logging
-from typing import Dict, List, Optional, Any, Tuple
+from typing import Dict, List, Optional, Any
 from datetime import datetime
 import httpx
 
@@ -128,7 +128,7 @@ class VaneConnector:
     def _run_sync(self, coro):
         """Helper untuk menjalankan async coroutine dengan aman dari fungsi sinkron."""
         try:
-            loop = asyncio.get_running_loop()
+            asyncio.get_running_loop()
         except RuntimeError:
             return asyncio.run(coro)
 
@@ -1090,7 +1090,7 @@ class VaneConnector:
                 ref_title = ref.get("title", f"Referensi-{i}")
                 ref_content = ref.get("content", "").strip()[:600]
                 ref_lines.append(f"[REF-{i}] {ref_title}:\n{ref_content}")
-            user_content += f"\n\n📎 Ketentuan Pembanding / Rujukan:\n" + "\n\n".join(ref_lines) + "\n"
+            user_content += "\n\n📎 Ketentuan Pembanding / Rujukan:\n" + "\n\n".join(ref_lines) + "\n"
 
         user_content += (
             "\n---\n"
@@ -1270,7 +1270,7 @@ if __name__ == "__main__":
 
     query = " ".join(sys.argv[1:]) or "6 urusan pemerintahan wajib pelayanan dasar UU 23 2014"
     print(f"\n{'='*60}")
-    print(f"VaneConnector Quick Test")
+    print("VaneConnector Quick Test")
     print(f"Query: {query}")
     print(f"{'='*60}\n")
 

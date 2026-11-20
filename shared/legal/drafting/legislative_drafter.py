@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
 from .deontic_logic_verifier import DeonticLogicVerifier
 
@@ -123,11 +123,11 @@ class LegislativeDrafter:
         lines.append(f"BAB {['I','II','III','IV','V','VI','VII','VIII','IX','X'][min(len(chapters), 9)]}")
         lines.append("KETENTUAN PENUTUP\n")
         lines.append(f"Pasal {global_pasal}")
-        lines.append(f"Peraturan Daerah ini mulai berlaku pada tanggal diundangkan.\n")
+        lines.append("Peraturan Daerah ini mulai berlaku pada tanggal diundangkan.\n")
         lines.append("Agar setiap orang mengetahuinya, memerintahkan pengundangan Peraturan Daerah ini ")
         lines.append("dengan penempatannya dalam Lembaran Daerah.\n")
 
-        lines.append(f"Ditetapkan di ...")
+        lines.append("Ditetapkan di ...")
         lines.append(f"pada tanggal ... {meta.year}\n")
         lines.append(f"{meta.official_title.upper()},\n\n\n\n")
         lines.append("[NAMA LENGKAP KEPALA DAERAH]")
@@ -174,7 +174,7 @@ class LegislativeDrafter:
             score -= 10
 
         # Extract articles for deontic verification
-        article_matches = re.findall(r"Pasal\s+(\d+)[\s\S]*?(?=Pasal\s+\d+|BAB\s+[IVXLCDM]+|$)", text)
+        re.findall(r"Pasal\s+(\d+)[\s\S]*?(?=Pasal\s+\d+|BAB\s+[IVXLCDM]+|$)", text)
         articles_data = []
         for i, art_body in enumerate(re.split(r"Pasal\s+\d+", text)[1:]):
             articles_data.append({"ref": f"Pasal {i+1}", "text": art_body.strip()[:300]})

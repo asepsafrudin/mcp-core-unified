@@ -11,8 +11,7 @@ Sesuai standar advokasi hukum BPHN, Ditjen PP, dan Biro Hukum Kementerian/Lembag
 """
 
 from typing import List, Dict, Any, Optional
-from dataclasses import dataclass, field
-from datetime import datetime
+from dataclasses import dataclass
 
 
 @dataclass
@@ -94,9 +93,9 @@ class LitigationAdvocacyAgent:
                 jenis_eksepsi="TENGGANG_WAKTU_90_HARI",
                 dasar_hukum="Pasal 55 UU No. 5 Tahun 1986 tentang PTUN",
                 dalil_bantahan=(
-                    f"Gugatan Penggugat telah daluwarsa (lewat waktu) karena diajukan melampaui tenggang waktu "
-                    f"90 (sembilan puluh) hari kalender sejak Keputusan Tata Usaha Negara diterima atau diumumkan. "
-                    f"Maka gugatan Penggugat secara hukum harus dinyatakan tidak dapat diterima (Niet Ontvankelijke Verklaard / NO)."
+                    "Gugatan Penggugat telah daluwarsa (lewat waktu) karena diajukan melampaui tenggang waktu "
+                    "90 (sembilan puluh) hari kalender sejak Keputusan Tata Usaha Negara diterima atau diumumkan. "
+                    "Maka gugatan Penggugat secara hukum harus dinyatakan tidak dapat diterima (Niet Ontvankelijke Verklaard / NO)."
                 ),
                 kekuatan_argumen="KUAT"
             ))
@@ -133,9 +132,9 @@ class LitigationAdvocacyAgent:
                 jenis_eksepsi="KOMPETENSI_ABSOLUT",
                 dasar_hukum="Pasal 2 UU No. 5 Tahun 1986",
                 dalil_bantahan=(
-                    f"Substansi yang dipermasalahkan menyangkut sengketa keperdataan / perjanjian kerja sama, "
-                    f"sehingga kewenangan mengadili perkara ini secara absolut berada pada lingkup Pengadilan Negeri, "
-                    f"bukan Pengadilan Tata Usaha Negara."
+                    "Substansi yang dipermasalahkan menyangkut sengketa keperdataan / perjanjian kerja sama, "
+                    "sehingga kewenangan mengadili perkara ini secara absolut berada pada lingkup Pengadilan Negeri, "
+                    "bukan Pengadilan Tata Usaha Negara."
                 ),
                 kekuatan_argumen="KUAT"
             ))
@@ -251,7 +250,7 @@ class LitigationAdvocacyAgent:
         Merender berkas advokasi sengketa dan jawaban Tergugat ke format Markdown resmi.
         """
         lines = []
-        lines.append(f"# BERKAS ADVOKASI HUKUM & JAWABAN PERKARA")
+        lines.append("# BERKAS ADVOKASI HUKUM & JAWABAN PERKARA")
         lines.append(f"**Nomor Perkara:** {case.nomor_perkara}")
         lines.append(f"**Judul Sengketa:** {case.judul_sengketa}")
         lines.append(f"**Instansi Tergugat:** {case.instansi_tergugat}")
@@ -259,15 +258,15 @@ class LitigationAdvocacyAgent:
         lines.append(f"**Forum Peradilan:** `{case.forum_pengadilan}`")
         lines.append(f"**Jenjang Advokat/Analis:** {self.jenjang}")
         lines.append(f"**Estimasi Prospek Kemenangan:** **{case.prospek_kemenangan}**")
-        lines.append(f"\n---\n")
+        lines.append("\n---\n")
 
-        lines.append(f"## I. REKONSTRUKSI KRONOLOGI FAKTA PERSIDANGAN")
+        lines.append("## I. REKONSTRUKSI KRONOLOGI FAKTA PERSIDANGAN")
         lines.append("| Tanggal | Peristiwa Hukum | Pihak Terlibat | Alat Bukti Relevan | Signifikansi Yuridis |")
         lines.append("|---|---|---|---|---|")
         for k in case.kronologi:
             lines.append(f"| {k.tanggal} | {k.uraian_peristiwa} | {k.aktor_terlibat} | `{k.dokumen_bukti}` | {k.relevansi_hukum} |")
 
-        lines.append(f"\n## II. BANTARAN FORMAL (EKSEPSI TERGUGAT)")
+        lines.append("\n## II. BANTARAN FORMAL (EKSEPSI TERGUGAT)")
         if not case.daftar_eksepsi:
             lines.append("*Tidak diajukan eksepsi formal mutlak. Tergugat langsung menjawab materi pokok perkara.*")
         else:
@@ -277,7 +276,7 @@ class LitigationAdvocacyAgent:
                 lines.append(f"- **Kekuatan Argumen:** `{e.kekuatan_argumen}`")
                 lines.append(f"- **Dalil Bantahan:**\n  \"{e.dalil_bantahan}\"\n")
 
-        lines.append(f"## III. MATRIKS 5 ALAT BUKTI (PASAL 100 UU PTUN)")
+        lines.append("## III. MATRIKS 5 ALAT BUKTI (PASAL 100 UU PTUN)")
         lines.append("| Kode Bukti | Jenis Alat Bukti | Nama Dokumen / Sumber | Pokok Relevansi Bantahan | Lokasi Fisik |")
         lines.append("|---|---|---|---|---|")
         for b in case.matriks_alat_bukti:
@@ -292,13 +291,13 @@ class LitigationAdvocacyAgent:
             lines.append(f"- **Kebijakan Hukum Terbuka (Open Legal Policy):** {'Diterapkan' if jr.dalil_open_legal_policy else 'Tidak Diterapkan'}")
             lines.append(f"- **Substansi Keterangan Pemerintah:**\n  {jr.keterangan_pemerintah}")
 
-        lines.append(f"\n## V. KESIMPULAN PETITUM / LANGKAH ADVOKASI")
+        lines.append("\n## V. KESIMPULAN PETITUM / LANGKAH ADVOKASI")
         lines.append("Berdasarkan seluruh uraian fakta, dasar hukum, dan alat bukti yang diajukan, Tergugat memohon kepada Majelis Hakim:")
         lines.append("1. **DALAM EKSEPSI:** Mengabulkan eksepsi Tergugat seluruhnya dan menyatakan gugatan Penggugat tidak dapat diterima (*Niet Ontvankelijke Verklaard*).")
         lines.append("2. **DALAM POKOK PERKARA:** Menolak gugatan Penggugat untuk seluruhnya serta menyatakan KTUN Tergugat sah demi hukum.")
 
-        lines.append(f"\n---\n")
-        lines.append(f"### LAMPIRAN: 1-PAGE EXECUTIVE BRIEFING")
+        lines.append("\n---\n")
+        lines.append("### LAMPIRAN: 1-PAGE EXECUTIVE BRIEFING")
         lines.append(f"```text\n{case.executive_summary}\n```")
 
         return "\n".join(lines)

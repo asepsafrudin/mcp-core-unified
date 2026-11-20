@@ -7,7 +7,7 @@ dengan integrasi logging Meaningful Participation (Pasal 96 UU 13/2022).
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
 
 @dataclass
@@ -61,9 +61,9 @@ class NaskahAkademikGenerator:
                 "a_latar_belakang": data.background_issue,
                 "b_identifikasi_masalah": [
                     f"Permasalahan apa yang dihadapi dalam {data.title.lower()} dan mengapa memerlukan regulasi?",
-                    f"Bagaimana evaluasi terhadap peraturan perundang-undangan terkait saat ini?",
-                    f"Bagaimana landasan filosofis, sosiologis, dan yuridis pembentukan peraturan?",
-                    f"Bagaimana jangkauan, arah pengaturan, dan ruang lingkup materi muatan yang perlu diatur?"
+                    "Bagaimana evaluasi terhadap peraturan perundang-undangan terkait saat ini?",
+                    "Bagaimana landasan filosofis, sosiologis, dan yuridis pembentukan peraturan?",
+                    "Bagaimana jangkauan, arah pengaturan, dan ruang lingkup materi muatan yang perlu diatur?"
                 ],
                 "c_tujuan_dan_kegunaan": data.objectives or [
                     "Merumuskan permasalahan hukum yang dihadapi masyarakat dan pemerintah daerah.",

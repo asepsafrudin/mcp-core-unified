@@ -15,7 +15,7 @@ Digunakan oleh: legal_tools.py → legal_lint_editorial()
 """
 
 import re
-from typing import Dict, Any, List, Optional, Tuple
+from typing import Dict, Any, List, Tuple
 from .legal_ast_parser import extract_articles_flat, get_glossary_definitions
 
 
@@ -46,7 +46,6 @@ KATA_TIDAK_BAKU: Dict[str, str] = {
     "jadual": "jadwal",
     "azas": "asas",
     "azaz": "asas",
-    "propinsi": "provinsi",
     "propinsi": "provinsi",
 }
 

@@ -24,7 +24,7 @@ Digunakan oleh: legal_tools.py → legal_mandate_check() & legal_governance_loop
 
 import re
 from typing import Dict, Any, List, Optional
-from datetime import datetime, date
+from datetime import datetime
 
 
 # ─── PILAR 5: MANDAT INSTRUMEN ────────────────────────────────────────────────
@@ -145,7 +145,7 @@ def analyze_fiscal_statutory_linkage(
         # Cek apakah ada pasal pendanaan eksplisit
         has_pendanaan_chapter = bool(re.search(r'bab.*pendanaan|bab.*pembiayaan|pasal.*pendanaan', text_lower))
         has_apbd_allocation = bool(re.search(r'dibebankan.*apbd|bersumber.*apbd|apbd.*kabupaten|anggaran.*daerah', text_lower))
-        has_rka_reference = bool(re.search(r'rka|rencana kerja dan anggaran|dpa.*skpd', text_lower))
+        bool(re.search(r'rka|rencana kerja dan anggaran|dpa.*skpd', text_lower))
         
         if not has_pendanaan_chapter:
             fiscal_issues.append({
@@ -203,7 +203,7 @@ def map_facility_capacity_standards(
     
     if has_facility_mandate:
         has_spm_reference = bool(re.search(r'standar pelayanan minimal|spm|peraturan menteri.*standar', text_lower))
-        has_sni_reference = bool(re.search(r'standar nasional indonesia|sni', text_lower))
+        bool(re.search(r'standar nasional indonesia|sni', text_lower))
         has_capacity_spec = bool(re.search(r'kapasitas.*\d+|minimal.*\d+.*unit|paling sedikit.*\d+', text_lower))
         
         if not has_spm_reference:
@@ -326,7 +326,7 @@ def detect_sunset_trigger(legal_doc: Dict[str, Any]) -> Dict[str, Any]:
     """
     lifecycle = extract_lifecycle_mandates(legal_doc)
     
-    promulgation = legal_doc.get("promulgation_date")
+    legal_doc.get("promulgation_date")
     year = legal_doc.get("year", 0) or 0
     current_year = datetime.now().year
     
@@ -435,7 +435,7 @@ def generate_closed_loop_revision(
     
     # Kelompokkan temuan per pasal
     from .legal_ast_parser import extract_articles_flat
-    articles = extract_articles_flat(legal_doc)
+    extract_articles_flat(legal_doc)
     
     revision_recommendations: List[Dict[str, Any]] = []
     

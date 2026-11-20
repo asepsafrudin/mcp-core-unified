@@ -18,7 +18,7 @@ Digunakan oleh: legal_tools.py → legal_verify_jurisdiction()
 """
 
 import re
-from typing import Dict, Any, List, Optional, Tuple
+from typing import Dict, Any, List, Optional
 
 
 # ─── Katalog Urusan Pemerintahan (UU 23/2014) ─────────────────────────────────
@@ -193,7 +193,7 @@ def generate_skb_framework(
         })
     
     # Generate template draf SKB
-    pihak_list = "\n".join([
+    "\n".join([
         f"  {i+1}. Menteri {kl}{',' if i < len(participating_kl)-1 else ';'}"
         for i, kl in enumerate(participating_kl)
     ])

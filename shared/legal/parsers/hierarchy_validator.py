@@ -319,7 +319,7 @@ def detect_vertical_norm_conflict(
         # Kumpulkan semua teks pasal anak
         from .legal_ast_parser import extract_articles_flat
         child_articles = extract_articles_flat(child_doc)
-        parent_articles = extract_articles_flat(parent)
+        extract_articles_flat(parent)
         
         # Deteksi kewenangan yang diklaim child tapi tidak ada di parent
         for child_art in child_articles:

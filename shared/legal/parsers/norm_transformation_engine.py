@@ -24,7 +24,7 @@ Digunakan oleh:
 
 import re
 import copy
-from typing import Dict, Any, List, Optional, Tuple
+from typing import Dict, Any, List, Optional
 from .legal_ast_parser import extract_articles_flat, get_article_by_id
 
 
@@ -333,7 +333,7 @@ def split_article(
         new_art = {
             "article_id": f"PASAL_{num_str}",
             "number": int(num_str) if num_str else 0,
-            "number_label": plan_item.get("number_label", f"Pasal ?"),
+            "number_label": plan_item.get("number_label", "Pasal ?"),
             "raw_text": "\n".join(c.get("raw_text", "") for c in selected_clauses),
             "clauses": selected_clauses,
             "norm_type": plan_item.get("norm_type", "LAIN"),

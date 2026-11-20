@@ -9,10 +9,8 @@ Fokus pada mitigasi temuan audit BPK/APIP, validitas klausul ganti rugi/denda ke
 penyampingan Pasal 1266/1267 KUHPerdata, serta kepastian forum penyelesaian sengketa.
 """
 
-from typing import List, Dict, Any, Optional
-import re
-from dataclasses import dataclass, field
-from datetime import datetime
+from typing import List, Dict
+from dataclasses import dataclass
 
 
 @dataclass
@@ -238,7 +236,7 @@ class ContractVettingAgent:
         Merender laporan telaahan yuridis kontrak berstandar ASN.
         """
         lines = []
-        lines.append(f"# NOTA TELAAHAN YURIDIS DRAF KONTRAK / KERJASAMA (VETTING)")
+        lines.append("# NOTA TELAAHAN YURIDIS DRAF KONTRAK / KERJASAMA (VETTING)")
         lines.append(f"**Nomor Dokumen:** {result.nomor_draf}")
         lines.append(f"**Judul Kontrak:** {result.judul_kontrak}")
         lines.append(f"**Para Pihak:** {', '.join(result.para_pihak)}")
@@ -246,9 +244,9 @@ class ContractVettingAgent:
         lines.append(f"**Jenis Perjanjian:** `{result.jenis_kontrak}`")
         lines.append(f"**Jenjang Pemeriksa:** JF Analis Hukum ({self.jenjang})")
         lines.append(f"**Skor Kelayakan Yuridis:** **{result.skor_kesehatan_kontrak} / 100** (`{result.status_kelayakan}`)")
-        lines.append(f"\n---\n")
+        lines.append("\n---\n")
 
-        lines.append(f"## I. HASIL AUDIT KLAUSUL WAJIB STANDAR PEMERINTAH")
+        lines.append("## I. HASIL AUDIT KLAUSUL WAJIB STANDAR PEMERINTAH")
         lines.append("| No | Klausul Standar PBJ / PKS | Status Keberadaan | Keterangan Standar |")
         lines.append("|---|---|---|---|")
         for idx, (klausul, status) in enumerate(result.checklist_klausul_wajib.items(), start=1):
@@ -256,7 +254,7 @@ class ContractVettingAgent:
             ket = self.KLAUSUL_WAJIB_PBJ.get(klausul, "-")
             lines.append(f"| {idx} | {klausul.replace('_', ' ').title()} | {badge} | {ket} |")
 
-        lines.append(f"\n## II. MATRIKS IDENTIFIKASI RISIKO & REKOMENDASI REVISI PASAL")
+        lines.append("\n## II. MATRIKS IDENTIFIKASI RISIKO & REKOMENDASI REVISI PASAL")
         if not result.temuan_risiko:
             lines.append("*Seluruh pasal yang dianalisis tidak menunjukkan red flag klausul berisiko tinggi.*")
         else:
@@ -268,14 +266,14 @@ class ContractVettingAgent:
                     f"**Risiko:** {t.analisis_risiko}<br>**Rekomendasi:** *{t.rekomendasi_revisi}* |"
                 )
 
-        lines.append(f"\n## III. MITIGASI POTENSI TEMUAN PEMERIKSAAN BPK / APIP")
+        lines.append("\n## III. MITIGASI POTENSI TEMUAN PEMERIKSAAN BPK / APIP")
         if result.celah_audit_bpk_apip:
             for c in result.celah_audit_bpk_apip:
                 lines.append(f"- ⚠️ **Peringatan Audit:** {c}")
         else:
             lines.append("- ✅ Draf kontrak telah mengakomodasi ketentuan perlindungan keuangan daerah/negara secara memadai.")
 
-        lines.append(f"\n## IV. KESIMPULAN & REKOMENDASI AKHIR")
+        lines.append("\n## IV. KESIMPULAN & REKOMENDASI AKHIR")
         if result.status_kelayakan == "LAYAK_TANDATANGAN":
             lines.append("Draf kontrak dinyatakan **LAYAK DITANDATANGANI** oleh Pejabat Pembuat Komitmen (PPK) / Kepala Daerah.")
         elif result.status_kelayakan == "LAYAK_DENGAN_REVISI":
@@ -283,8 +281,8 @@ class ContractVettingAgent:
         else:
             lines.append("Draf kontrak dinyatakan **TIDAK LAYAK**. Terdapat cacat klausul esensial yang dapat merugikan kepentingan hukum dan keuangan pemerintah.")
 
-        lines.append(f"\n---\n")
-        lines.append(f"### LAMPIRAN: 1-PAGE EXECUTIVE BRIEFING")
+        lines.append("\n---\n")
+        lines.append("### LAMPIRAN: 1-PAGE EXECUTIVE BRIEFING")
         lines.append(f"```text\n{result.executive_summary}\n```")
 
         return "\n".join(lines)

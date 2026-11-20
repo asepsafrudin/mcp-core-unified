@@ -10,7 +10,7 @@ Standar BPHN & PermenPAN-RB No. 51/2020.
 """
 
 from typing import List, Dict, Any, Optional
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime
 
 
@@ -179,7 +179,7 @@ class LegalOpinionAgent:
         3. Dapat merugikan keuangan negara atau perekonomian negara (Putusan MK No. 25/PUU-XIV/2016 -> delik materiil/kerugian nyata).
         """
         nominal_transaksi = aspek_keuangan.get("nilai_transaksi", 0)
-        apakah_ada_audit_bpk = aspek_keuangan.get("ada_lhp_bpk_apip", False)
+        aspek_keuangan.get("ada_lhp_bpk_apip", False)
         apakah_ada_kelebihan_bayar = aspek_keuangan.get("kelebihan_bayar", False)
         apakah_prosedur_dilanggar = aspek_keuangan.get("pelanggaran_prosedur", False)
 
@@ -318,30 +318,30 @@ class LegalOpinionAgent:
         Merender dokumen resmi Pendapat Hukum (Legal Opinion) ke format Markdown ASN.
         """
         lines = []
-        lines.append(f"# NOTA PENDAPAT HUKUM (LEGAL OPINION)")
+        lines.append("# NOTA PENDAPAT HUKUM (LEGAL OPINION)")
         lines.append(f"**Nomor:** {result.nomor_memo}")
         lines.append(f"**Kepada Yth:** {result.pemohon_pendapat}")
         lines.append(f"**Dari:** Tim Analis Hukum ({self.jenjang})")
         lines.append(f"**Tanggal:** {result.tanggal}")
         lines.append(f"**Perihal:** {result.judul_kasus}")
-        lines.append(f"\n---\n")
+        lines.append("\n---\n")
 
-        lines.append(f"## I. DUDUK PERKARA (STATEMENT OF FACTS)")
-        lines.append(f"Bahwa berdasarkan permohonan yang diajukan, duduk perkara dan permasalahan hukum dirumuskan sebagai berikut:")
+        lines.append("## I. DUDUK PERKARA (STATEMENT OF FACTS)")
+        lines.append("Bahwa berdasarkan permohonan yang diajukan, duduk perkara dan permasalahan hukum dirumuskan sebagai berikut:")
         for idx, iss in enumerate(result.issues, start=1):
             lines.append(f"{idx}. {iss.pertanyaan_hukum} (Kategori: {iss.kategori.upper()})")
 
-        lines.append(f"\n## II. DASAR HUKUM & REGULASI TERKAIT (RULES)")
+        lines.append("\n## II. DASAR HUKUM & REGULASI TERKAIT (RULES)")
         for r in result.rules:
             lines.append(f"- **{r.peraturan} {r.pasal}** ({r.tingkat_hierarki}): \"{r.bunyi_norma}\" [{r.status_keberlakuan}]")
 
-        lines.append(f"\n## III. ANALISIS YURIDIS BERBASIS IRAC (APPLICATION)")
+        lines.append("\n## III. ANALISIS YURIDIS BERBASIS IRAC (APPLICATION)")
         for key, item in result.irac_analysis.items():
             lines.append(f"### Isu Hukum: {item['issue']}")
             lines.append(f"**Analisis Penerapan Norma:**\n{item['application']}")
             lines.append(f"**Sub-Kesimpulan:**\n{item['conclusion']}\n")
 
-        lines.append(f"## IV. UJI KEPATUHAN ASAS UMUM PEMERINTAHAN YANG BAIK (AUPB SHIELD)")
+        lines.append("## IV. UJI KEPATUHAN ASAS UMUM PEMERINTAHAN YANG BAIK (AUPB SHIELD)")
         lines.append("| No | Asas AUPB | Dasar Hukum | Status Kepatuhan | Catatan Analisis |")
         lines.append("|---|---|---|---|---|")
         for i, a in enumerate(result.aupb_shield_audit, start=1):
@@ -350,13 +350,13 @@ class LegalOpinionAgent:
 
         if result.diskresi_assessment:
             d = result.diskresi_assessment
-            lines.append(f"\n## V. PENGUJIAN KEABSAHAN DISKRESI (PASAL 22-30 UU 30/2014)")
+            lines.append("\n## V. PENGUJIAN KEABSAHAN DISKRESI (PASAL 22-30 UU 30/2014)")
             lines.append(f"- Dasar Diskresi: {'Memenuhi Syarat' if d.apakah_ada_dasar_diskresi else 'Tidak Memenuhi Syarat'}")
             lines.append(f"- Alasan: {d.alasan_diskresi}")
             lines.append(f"- Potensi Melampaui Wewenang: {'YA (Rawan Batal Demi Hukum)' if d.potensi_melampaui_wewenang else 'TIDAK'}")
             lines.append(f"- Potensi Sewenang-wenang: {'YA' if d.potensi_sewenang_wenang else 'TIDAK'}")
 
-        lines.append(f"\n## VI. PENILAIAN RISIKO KEUANGAN NEGARA & TIPIKOR")
+        lines.append("\n## VI. PENILAIAN RISIKO KEUANGAN NEGARA & TIPIKOR")
         lines.append(f"- **Tingkat Risiko:** `{result.risiko_kerugian_negara['level_risiko']}`")
         lines.append(f"- **Catatan:** {result.risiko_kerugian_negara['catatan_hukum']}")
         if result.risiko_kerugian_negara["unsur_tipikor_teridentifikasi"]:
@@ -364,14 +364,14 @@ class LegalOpinionAgent:
             for u in result.risiko_kerugian_negara["unsur_tipikor_teridentifikasi"]:
                 lines.append(f"  * {u}")
 
-        lines.append(f"\n## VII. KESIMPULAN DAN REKOMENDASI TINDAKAN")
+        lines.append("\n## VII. KESIMPULAN DAN REKOMENDASI TINDAKAN")
         lines.append(f"**Kesimpulan Utama:** {result.kesimpulan_dan_rekomendasi['kesimpulan_umum']}")
-        lines.append(f"\n**Rekomendasi Tindakan (Action Plan):**")
+        lines.append("\n**Rekomendasi Tindakan (Action Plan):**")
         for r in result.kesimpulan_dan_rekomendasi["langkah_tindakan"]:
             lines.append(f"1. {r}")
 
-        lines.append(f"\n---\n")
-        lines.append(f"### LAMPIRAN: 1-PAGE EXECUTIVE BRIEFING")
+        lines.append("\n---\n")
+        lines.append("### LAMPIRAN: 1-PAGE EXECUTIVE BRIEFING")
         lines.append(f"```text\n{result.executive_summary}\n```")
 
         return "\n".join(lines)

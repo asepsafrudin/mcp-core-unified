@@ -7,8 +7,8 @@ Matriks Hasil Pengharmonisasian 5 Kolom dan menilai kelayakan penerbitan Surat S
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from dataclasses import dataclass
+from typing import Dict, List, Optional
 
 
 @dataclass
@@ -153,7 +153,7 @@ class HarmonizationGatekeeper:
         lines.append("# MATRIKS HASIL PENGHARMONISASIAN RANCANGAN PERATURAN DAERAH")
         lines.append(f"**Judul Regulasi:** {res.title}")
         lines.append(f"**Instansi Pemrakarsa:** {res.pemrakarsa}")
-        lines.append(f"**Pedoman Acuan:** SE Menkumham No. M.HH-01.PP.04.02 Tahun 2022 & Pasal 58 UU 13/2022")
+        lines.append("**Pedoman Acuan:** SE Menkumham No. M.HH-01.PP.04.02 Tahun 2022 & Pasal 58 UU 13/2022")
         lines.append(f"**Indeks Kesiapan Harmonisasi:** {res.readiness_index}% ({res.compliant_articles}/{res.total_articles} Pasal Selaras)")
         lines.append(f"**Status Rekomendasi:** {res.status_label}\n")
 

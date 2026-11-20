@@ -11,7 +11,6 @@ from shared.office import (
     read_xlsx,
     render_docx_template,
 )
-from shared.office.docx_handler import read_docx as direct_read_docx
 from openpyxl import Workbook
 
 

@@ -18,8 +18,7 @@ Fitur tambahan (P6-06):
 Digunakan oleh: legal_tools.py → legal_disposition_matrix()
 """
 
-import re
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, List
 from datetime import datetime
 from .legal_ast_parser import extract_articles_flat
 
