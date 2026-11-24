@@ -34,10 +34,14 @@ except ImportError:
             pass
 
 try:
-    from core.browser.adapters.lightpanda_adapter import lightpanda_adapter
+    from shared.browser.adapters.lightpanda_adapter import lightpanda_adapter
     _lightpanda_available = True
 except Exception:
-    _lightpanda_available = False
+    try:
+        from core.shared.browser.adapters.lightpanda_adapter import lightpanda_adapter
+        _lightpanda_available = True
+    except Exception:
+        _lightpanda_available = False
 
 logger = logging.getLogger(__name__)
 
@@ -73,11 +77,18 @@ RUNPOD_DEFAULT_MODEL    = os.environ.get("RUNPOD_VLLM_MODEL", "qwen/qwen2.5-vl-7
 OLLAMA_DEFAULT_URL   = os.environ.get("OLLAMA_URL", "http://localhost:11434")
 OLLAMA_DEFAULT_MODEL = os.environ.get("OLLAMA_MODEL", "llama3.2:3b")
 
-# Domain yang diblokir (sumber China tidak relevan untuk riset hukum Indonesia)
+# Domain & kata kunci spam yang diblokir (sumber asing tidak relevan, e-commerce, & SEO spam judi/slot)
 BLOCKED_DOMAINS = [
     "baidu.com", "zhidao.baidu.com", "zhihu.com", "weibo.com",
     "qq.com", "163.com", "sohu.com", "taobao.com", "jd.com",
+    "shopee.co.id", "tokopedia.com", "bukalapak.com", "blibli.com",
+    "heylink.me", "bio.site", "linktr.ee",
 ]
+
+SPAM_KEYWORDS = (
+    "slot gacor", "bandar slot", "togel online", "bandar toto", "live casino",
+    "megawin", "coloksgp", "rtp terakurat", "situs slot", "jual permen",
+)
 
 
 class VaneConnector:
@@ -124,6 +135,7 @@ class VaneConnector:
 
         self.exa_key          = (exa_key or os.getenv("EXA_API_KEY", EXA_API_KEY)).strip()
         self.tavily_key       = (tavily_key or os.getenv("TAVILY_API_KEY", TAVILY_API_KEY)).strip()
+        self._vane_models_cache: Optional[Dict[str, Dict[str, str]]] = None
 
     def _run_sync(self, coro):
         """Helper untuk menjalankan async coroutine dengan aman dari fungsi sinkron."""
@@ -136,58 +148,171 @@ class VaneConnector:
         with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
             return executor.submit(asyncio.run, coro).result()
 
-    def _is_blocked(self, url: str) -> bool:
-        return any(d in url for d in BLOCKED_DOMAINS)
+    def _is_blocked(self, url: str, title: str = "", snippet: str = "") -> bool:
+        u_low = (url or "").lower()
+        if any(d in u_low for d in BLOCKED_DOMAINS):
+            return True
+        combined = f"{u_low} {(title or '').lower()} {(snippet or '').lower()}"
+        if any(sk in combined for sk in SPAM_KEYWORDS):
+            return True
+        if "id.wikipedia.org/wiki/permen" in u_low:
+            return True
+        return False
 
     def _strip_think_tags(self, text: str) -> str:
         """Strip <think>...</think> dari output reasoning model (Qwen, DeepSeek, dll)."""
         return re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL).strip()
 
     # ----------------------------------------------------------
-    # UPSTREAM VANE NATIVE ADAPTER (/api/search)
+    # UPSTREAM VANE NATIVE ADAPTER (/api/search — v1.12.2)
     # ----------------------------------------------------------
+    async def _resolve_vane_models_async(
+        self,
+        client: httpx.AsyncClient,
+    ) -> Optional[Dict[str, Dict[str, str]]]:
+        """
+        Ambil pasangan chatModel & embeddingModel yang aktif dari /api/providers Vane v1.12.2.
+        """
+        if self._vane_models_cache:
+            return self._vane_models_cache
+
+        if not self.vane_api_url:
+            return None
+
+        url = f"{self.vane_api_url.rstrip('/')}/api/providers"
+        try:
+            resp = await client.get(url, headers={"User-Agent": "MCP-Research-Agent/2.0"})
+            if resp.status_code != 200:
+                return None
+            providers = resp.json().get("providers", [])
+        except Exception:
+            return None
+
+        chat_model: Optional[Dict[str, str]] = None
+        embed_model: Optional[Dict[str, str]] = None
+
+        preferred_chat_keys = [self.model] + [m for m in GROQ_FALLBACK_MODELS if m != self.model]
+
+        for p in providers:
+            pid = p.get("id", "")
+            c_models = [m for m in p.get("chatModels", []) if m.get("key") and m.get("key") != "error"]
+            e_models = [m for m in p.get("embeddingModels", []) if m.get("key") and m.get("key") != "error"]
+
+            if not chat_model and c_models:
+                chosen_key = None
+                for pref in preferred_chat_keys:
+                    if any(m.get("key") == pref for m in c_models):
+                        chosen_key = pref
+                        break
+                if not chosen_key:
+                    chosen_key = c_models[0]["key"]
+                chat_model = {"providerId": pid, "key": chosen_key}
+
+            if not embed_model and e_models:
+                embed_model = {"providerId": pid, "key": e_models[0]["key"]}
+
+        if chat_model and embed_model:
+            self._vane_models_cache = {
+                "chatModel": chat_model,
+                "embeddingModel": embed_model,
+            }
+            return self._vane_models_cache
+        return None
+
+    # Daftar penolakan generik dari Vane Native ketika snippet SearxNG terlalu tipis
+    _VANE_NO_INFO_PATTERNS = (
+        "could not find any relevant information",
+        "sorry i could not find",
+        "tidak menemukan informasi yang relevan",
+        "would you like me to search again",
+        "would you like me to perform a new search",
+    )
+
     async def search_vane_native_async(
         self,
         query: str,
         mode: str = "speed",
         num_results: int = 8,
+        sources: Optional[List[str]] = None,
+        system_instructions: Optional[str] = None,
         client: Optional[httpx.AsyncClient] = None,
     ) -> Optional[Dict[str, Any]]:
         """
-        Panggil langsung Vane Next.js API (/api/search) dengan optimizationMode.
-        Upstream Vane alignment (speed / balanced / quality).
+        Panggil langsung Vane Next.js API (/api/search) dengan kontrak v1.12.2:
+          - query, optimizationMode ('speed' | 'balanced' | 'quality')
+          - sources (default: ['web'])
+          - chatModel & embeddingModel (auto-resolved via /api/providers bila tersedia)
+        Jika Vane mengembalikan jawaban penolakan generik ("sorry I could not find..."),
+        kembalikan None agar research_async otomatis beralih ke pipeline 3-Tier Synthesis.
         """
         if not self.vane_api_url:
             return None
 
-        url = f"{self.vane_api_url.rstrip('/')}/api/search"
-        payload = {
-            "query": query,
-            "optimizationMode": mode,
-            "stream": False,
-        }
-        headers = {
-            "Content-Type": "application/json",
-            "User-Agent": "MCP-Research-Agent/2.0"
-        }
-
         should_close = False
         if client is None:
-            client = httpx.AsyncClient(timeout=25.0)
+            timeout_sec = 75.0 if mode == "quality" else (45.0 if mode == "balanced" else 25.0)
+            client = httpx.AsyncClient(timeout=timeout_sec)
             should_close = True
 
         try:
+            url = f"{self.vane_api_url.rstrip('/')}/api/search"
+            payload: Dict[str, Any] = {
+                "query": query,
+                "optimizationMode": mode,
+                "sources": sources or ["web"],
+                "stream": False,
+            }
+            if system_instructions:
+                payload["systemInstructions"] = system_instructions
+
+            resolved_models = await self._resolve_vane_models_async(client)
+            if resolved_models:
+                payload["chatModel"] = resolved_models["chatModel"]
+                payload["embeddingModel"] = resolved_models["embeddingModel"]
+
+            headers = {
+                "Content-Type": "application/json",
+                "User-Agent": "MCP-Research-Agent/2.0"
+            }
+
             resp = await client.post(url, json=payload, headers=headers)
             if resp.status_code == 200:
                 data = resp.json()
-                answer = data.get("message") or data.get("answer") or ""
-                sources = data.get("sources") or []
+                answer = self._strip_think_tags(data.get("message") or data.get("answer") or "")
+                ans_low = answer.lower()
+                if any(pat in ans_low for pat in self._VANE_NO_INFO_PATTERNS):
+                    logger.info("Vane native mengembalikan respons no-info, fallback ke pipeline 3-Tier Synthesis.")
+                    return None
+                raw_sources = data.get("sources") or []
+                normalized_sources = []
+                for s in raw_sources[:num_results]:
+                    if isinstance(s, dict):
+                        meta = s.get("metadata") if isinstance(s.get("metadata"), dict) else {}
+                        s_url = s.get("url") or meta.get("url") or ""
+                        s_title = s.get("title") or meta.get("title") or s_url
+                        s_snip = s.get("content") or s.get("snippet") or ""
+                        if self._is_blocked(s_url, s_title, s_snip):
+                            continue
+                        normalized_sources.append({
+                            "title": s_title,
+                            "url": s_url,
+                            "snippet": s_snip,
+                            "engine": "vane-native",
+                        })
                 if answer:
+                    if normalized_sources and mode in ("speed", "balanced"):
+                        try:
+                            normalized_sources = await self.enrich_search_results_async(
+                                normalized_sources,
+                                max_urls=min(3, num_results),
+                            )
+                        except Exception as e_lp:
+                            logger.debug(f"Vane native Lightpanda enrichment skipped: {e_lp}")
                     return {
                         "success": True,
-                        "answer": self._strip_think_tags(answer),
+                        "answer": answer,
                         "model_used": f"vane-native:{mode}",
-                        "sources": sources[:num_results],
+                        "sources": normalized_sources,
                         "timestamp": datetime.now().isoformat(),
                     }
             else:
@@ -220,10 +345,12 @@ class VaneConnector:
             should_close = True
 
         try:
+            # Ekspansi singkatan "Permen" agar mesin pencari umum tidak mengartikannya sebagai gula-gula
+            effective_q = re.sub(r"\bpermen\b", "Peraturan Menteri", query, flags=re.I)
             resp = await client.get(
                 f"{self.searxng_url.rstrip('/')}/search",
                 params={
-                    "q":          query,
+                    "q":          effective_q,
                     "format":     "json",
                     "engines":    engines,
                     "language":   "id-ID",
@@ -238,17 +365,19 @@ class VaneConnector:
             results = []
             for r in raw:
                 url = r.get("url", "")
-                if self._is_blocked(url):
+                title_r = r.get("title", "")
+                snip_r = r.get("content", "")
+                if self._is_blocked(url, title_r, snip_r):
                     continue
                 results.append({
-                    "title":   r.get("title",   ""),
+                    "title":   title_r,
                     "url":     url,
-                    "snippet": r.get("content", ""),
+                    "snippet": snip_r,
                     "engine":  r.get("engine",  ""),
                 })
                 if len(results) >= num_results:
                     break
-            logger.info(f"SearxNG: {len(results)} hasil untuk '{query}'")
+            logger.info(f"SearxNG: {len(results)} hasil bersih untuk '{effective_q}'")
             return results
         except Exception as e:
             logger.error(f"SearxNG error: {e}")
@@ -568,30 +697,46 @@ class VaneConnector:
         max_urls: int = 3
     ) -> List[Dict]:
         """
-        Memperkaya hasil pencarian (SearxNG) dengan mengekstrak isi Markdown naskah asli
-        dari N URL teratas menggunakan Lightpanda secara paralel.
+        Memperkaya hasil pencarian (SearxNG / Vane Native) dengan mengekstrak isi Markdown naskah asli
+        dari N URL teratas menggunakan Lightpanda (V8 Zig + reader-mode `--strip-mode clutter`).
+        Mendukung batch fetch dalam 1 proses (`fetch_batch_markdown_async`) untuk efisiensi tinggi.
         """
         if not search_results or not (_lightpanda_available and lightpanda_adapter.is_available()):
             return search_results
 
-        tasks = []
         targets = search_results[:max_urls]
+        indexed_urls = [
+            (idx, r.get("url"))
+            for idx, r in enumerate(targets)
+            if r.get("url") and str(r.get("url")).startswith("http") and not r.get("full_content")
+        ]
+        if not indexed_urls:
+            return search_results
 
-        for r in targets:
-            url = r.get("url")
-            if url and url.startswith("http"):
-                tasks.append(self.scrape_url_async(url))
-            else:
-                tasks.append(asyncio.sleep(0, result={"success": False}))
+        urls_to_fetch = [u for _, u in indexed_urls]
 
-        scraped_outputs = await asyncio.gather(*tasks, return_exceptions=True)
+        if hasattr(lightpanda_adapter, "fetch_batch_markdown_async") and len(urls_to_fetch) > 1:
+            scraped_outputs = await lightpanda_adapter.fetch_batch_markdown_async(
+                urls_to_fetch,
+                timeout=18,
+                strip_clutter=True,
+                max_bytes=10000,
+            )
+        else:
+            scraped_outputs = await asyncio.gather(
+                *[self.scrape_url_async(u) for u in urls_to_fetch],
+                return_exceptions=True,
+            )
 
-        for idx, out in enumerate(scraped_outputs):
+        for (target_idx, _), out in zip(indexed_urls, scraped_outputs):
             if isinstance(out, dict) and out.get("success") and out.get("markdown"):
                 md = out["markdown"][:2500]  # Maks 2500 karakter per sumber agar hemat token
-                targets[idx]["full_content"] = md
-                targets[idx]["engine_scraper"] = out.get("engine", "lightpanda")
-                logger.info(f"Enriched source [{idx+1}] via {out.get('engine')}: {targets[idx].get('title', '')[:40]}")
+                targets[target_idx]["full_content"] = md
+                targets[target_idx]["engine_scraper"] = out.get("engine", "lightpanda-v8-clutter")
+                logger.info(
+                    f"Enriched source [{target_idx+1}] via {out.get('engine')}: "
+                    f"{targets[target_idx].get('title', '')[:40]} ({len(md)} chars)"
+                )
 
         return search_results
 
@@ -1193,10 +1338,19 @@ class VaneConnector:
             content_to_save = content
 
         try:
+            agent_remember = None
             try:
                 from tools.agent_memory_tools import agent_remember
             except ImportError:
-                from mcp_unified.tools.agent_memory_tools import agent_remember
+                try:
+                    from mcp_unified.tools.agent_memory_tools import agent_remember
+                except ImportError:
+                    import sys
+                    from pathlib import Path
+                    _orch_path = Path("/home/aseps/MCP/services/ai-orchestrator")
+                    if _orch_path.exists() and str(_orch_path) not in sys.path:
+                        sys.path.insert(0, str(_orch_path))
+                    from memory.native_memory_client import agent_remember
 
             remember_res = await agent_remember(
                 namespace=target_ns,
@@ -1258,6 +1412,587 @@ def normalize_research_namespace(namespace: Optional[str]) -> str:
         return ns
 
     return "shared_legal"
+
+
+def search_local_legal_database(query: str, limit: int = 5) -> List[Dict[str, Any]]:
+    """
+    Cari regulasi dan hasil sintesis Vane dari database PostgreSQL (:5432) & katalog PDF lokal:
+      1. PostgreSQL `nspk_regulasi_master` & `nspk_klausul_pasal`
+      2. PostgreSQL `public.memories` (`puu:regulasi:pencari`, `shared_legal`, `puu:legal:analyst`)
+      3. PostgreSQL `public.knowledge_documents` (`puu:regulasi:pencari`, `legal_regulations`, `puu:regulasi:operasional`)
+      4. Katalog state cron (`peraturan_goid_state.json` & `peraturan_bpk_state.json`) + PDF lokal di `storage/documents/`
+    Digunakan secara terpadu oleh Agent LibreChat (`satria-mcp` -> `servers/legal`) dan Satria Bot WhatsApp.
+    """
+    import json
+    from pathlib import Path
+
+    load_runtime_secrets()
+    raw_q = (query or "").strip()
+    if not raw_q:
+        return []
+
+    stop_words = {
+        "tentang", "mengenai", "dalam", "untuk", "dengan", "yang", "dari", "pada",
+        "oleh", "atau", "dan", "ini", "itu", "apa", "bagaimana", "jelaskan", "cari",
+        "carikan", "tolong", "aturan", "regulasi", "peraturan", "tahun", "nomor", "no",
+    }
+    tokens = [
+        t.lower()
+        for t in re.split(r"[^\w]+", raw_q)
+        if len(t) >= 2 and t.lower() not in stop_words
+    ]
+    year_matches = re.findall(r"\b(19\d{2}|20\d{2})\b", raw_q)
+    num_match = re.search(r"(?:nomor|no\.?)\s*(\d+[a-zA-Z0-9/\-]*)", raw_q, flags=re.I)
+    target_num = num_match.group(1) if num_match else None
+    target_year = int(year_matches[0]) if year_matches else None
+
+    results: List[Dict[str, Any]] = []
+    seen_urls: set = set()
+
+    dsn = os.getenv("POSTGRES_URL") or os.getenv("DATABASE_URL") or ""
+    if dsn:
+        try:
+            import psycopg2
+            conn = psycopg2.connect(dsn)
+            try:
+                with conn.cursor() as cur:
+                    # 1. NSPK Regulasi Master & Klausul Pasal
+                    clauses = []
+                    params: List[Any] = []
+                    if target_num:
+                        clauses.append("m.nomor = %s")
+                        params.append(str(target_num))
+                    if target_year:
+                        clauses.append("m.tahun = %s")
+                        params.append(target_year)
+                    kw_tokens = [t for t in tokens if not t.isdigit()][:4]
+                    if kw_tokens:
+                        kw_or = " OR ".join(
+                            ["(m.judul ILIKE %s OR COALESCE(m.ringkasan_nspk, '') ILIKE %s OR COALESCE(m.instansi_pemrakarsa, '') ILIKE %s)"]
+                            * len(kw_tokens)
+                        )
+                        clauses.append(f"({kw_or})")
+                        for kt in kw_tokens:
+                            like_v = f"%{kt}%"
+                            params.extend([like_v, like_v, like_v])
+
+                    if clauses:
+                        where_sql = " AND ".join(clauses)
+                        cur.execute(
+                            f"""
+                            SELECT m.id, m.jenis_regulasi, m.nomor, m.tahun, m.judul,
+                                   m.status_keberlakuan, m.url_sumber, m.url_pdf,
+                                   m.ringkasan_nspk, m.bidang_kode, m.sumber_data
+                            FROM public.nspk_regulasi_master m
+                            WHERE {where_sql}
+                            ORDER BY m.updated_at DESC
+                            LIMIT %s;
+                            """,
+                            params + [limit],
+                        )
+                        for row in cur.fetchall():
+                            reg_id, jenis, nomor, tahun, judul, status, url_s, url_pdf, ringkasan, bidang, sumber = row
+                            url_val = url_s or url_pdf or f"db://nspk_regulasi_master/{reg_id}"
+                            if url_val in seen_urls:
+                                continue
+                            seen_urls.add(url_val)
+
+                            # Ambil hingga 2 contoh pasal dari nspk_klausul_pasal jika ada
+                            pasal_rows = []
+                            try:
+                                cur.execute(
+                                    """
+                                    SELECT nomor_pasal, teks_klausul
+                                    FROM public.nspk_klausul_pasal
+                                    WHERE regulasi_id = %s
+                                    ORDER BY id ASC
+                                    LIMIT 2;
+                                    """,
+                                    (reg_id,),
+                                )
+                                pasal_rows = cur.fetchall()
+                            except Exception:
+                                conn.rollback()
+                            pasal_str = ""
+                            if pasal_rows:
+                                pasal_str = "\nKutipan Pasal: " + " | ".join(
+                                    f"Pasal {pr[0]}: {(pr[1] or '')[:200]}" for pr in pasal_rows
+                                )
+
+                            snippet = (
+                                f"[{jenis} No. {nomor} Tahun {tahun} | Status: {status} | Bidang: {bidang or 'GENERAL'} | Sumber: {sumber}]\n"
+                                f"{ringkasan or judul}{pasal_str}"
+                            )
+                            results.append({
+                                "title": f"[DB-NSPK] {judul} ({jenis} No. {nomor} Tahun {tahun})",
+                                "url": url_val,
+                                "snippet": snippet[:1200],
+                                "full_content": snippet[:2000],
+                                "engine": "postgres:nspk_regulasi_master",
+                            })
+
+                    # 2. PostgreSQL public.memories (MemForge LTM Vane)
+                    if len(results) < limit and (kw_tokens or target_num):
+                        search_terms = (kw_tokens + ([str(target_num)] if target_num else []))[:4]
+                        mem_where = " AND ".join(["content ILIKE %s"] * len(search_terms))
+                        mem_params = [f"%{st}%" for st in search_terms]
+                        cur.execute(
+                            f"""
+                            SELECT id, namespace, key, content, importance
+                            FROM public.memories
+                            WHERE namespace IN ('puu:regulasi:pencari', 'shared_legal', 'puu:legal:analyst')
+                              AND ({mem_where})
+                            ORDER BY importance DESC, updated_at DESC
+                            LIMIT %s;
+                            """,
+                            mem_params + [max(2, limit - len(results))],
+                        )
+                        for mrow in cur.fetchall():
+                            mid, mns, mkey, mcontent, mimp = mrow
+                            murl = f"db://memories/{mns}/{mkey}"
+                            if murl in seen_urls:
+                                continue
+                            seen_urls.add(murl)
+                            first_line = (mcontent or "").splitlines()[0][:100] if mcontent else mkey
+                            results.append({
+                                "title": f"[DB-MEMFORGE] {first_line}",
+                                "url": murl,
+                                "snippet": (mcontent or "")[:1000],
+                                "full_content": (mcontent or "")[:2000],
+                                "engine": f"postgres:memories:{mns}",
+                            })
+
+                    # 3. PostgreSQL public.knowledge_documents
+                    if len(results) < limit and kw_tokens:
+                        kd_where = " AND ".join(["content ILIKE %s"] * min(3, len(kw_tokens)))
+                        kd_params = [f"%{kt}%" for kt in kw_tokens[:3]]
+                        cur.execute(
+                            f"""
+                            SELECT id, namespace, content, metadata
+                            FROM public.knowledge_documents
+                            WHERE namespace IN ('puu:regulasi:pencari', 'legal_regulations', 'puu:regulasi:operasional')
+                              AND ({kd_where})
+                            LIMIT %s;
+                            """,
+                            kd_params + [max(2, limit - len(results))],
+                        )
+                        for krow in cur.fetchall():
+                            kid, kns, kcontent, kmeta = krow
+                            kurl = f"db://knowledge_documents/{kns}/{kid}"
+                            if kurl in seen_urls:
+                                continue
+                            seen_urls.add(kurl)
+                            meta_dict = kmeta if isinstance(kmeta, dict) else {}
+                            ktitle = meta_dict.get("title") or str(kid)
+                            results.append({
+                                "title": f"[DB-KNOWLEDGE] {ktitle}",
+                                "url": kurl,
+                                "snippet": (kcontent or "")[:1000],
+                                "full_content": (kcontent or "")[:2000],
+                                "engine": f"postgres:knowledge_documents:{kns}",
+                            })
+            finally:
+                conn.close()
+        except Exception as db_exc:
+            logger.debug(f"search_local_legal_database PG lookup error: {db_exc}")
+
+    # 4. Katalog State Cron (peraturan_goid_state.json & peraturan_bpk_state.json) + PDF lokal
+    repo_root = Path("/home/aseps/MCP")
+    state_sources = [
+        ("GOID", repo_root / "storage/admin_data/peraturan_goid_state.json", repo_root / "storage/documents/peraturan_goid", "https://peraturan.go.id/id/"),
+        ("BPK", repo_root / "storage/admin_data/peraturan_bpk_state.json", repo_root / "storage/documents/peraturan_bpk", "https://peraturan.bpk.go.id/Details/"),
+    ]
+    all_match_terms = [t for t in tokens if len(t) >= 2]
+    if target_num:
+        all_match_terms.append(str(target_num).lower())
+
+    for label, state_path, pdf_dir, base_url in state_sources:
+        if len(results) >= limit or not state_path.exists():
+            continue
+        try:
+            st_data = json.loads(state_path.read_text(encoding="utf-8"))
+            history = st_data.get("history", [])
+            scored_items = []
+            for h in history:
+                hid = str(h.get("id", ""))
+                htitle = str(h.get("title", ""))
+                hyear = h.get("year")
+                if target_year and hyear and int(hyear) != target_year:
+                    continue
+                haystack = f"{hid} {htitle} {hyear}".lower()
+                if target_num and not re.search(rf"\b{re.escape(str(target_num).lower())}\b", haystack):
+                    continue
+                score = sum(2 if term in hid.lower() else 1 for term in all_match_terms if term in haystack)
+                if score > 0:
+                    scored_items.append((score, h))
+
+            scored_items.sort(key=lambda x: x[0], reverse=True)
+            for score, h in scored_items[: max(1, limit - len(results))]:
+                hid = str(h.get("id", ""))
+                htitle = str(h.get("title", ""))
+                hyear = h.get("year", "")
+                item_url = f"{base_url}{hid}"
+                if item_url in seen_urls:
+                    continue
+                seen_urls.add(item_url)
+
+                pdf_path = pdf_dir / f"{hid}.pdf"
+                pdf_excerpt = ""
+                if pdf_path.exists():
+                    try:
+                        import fitz
+                        try:
+                            fitz.TOOLS.mupdf_display_errors(False)
+                        except Exception:
+                            pass
+                        with fitz.open(str(pdf_path)) as doc:
+                            pages_txt = [doc[i].get_text("text").strip() for i in range(min(2, len(doc)))]
+                            pdf_excerpt = "\n".join(p for p in pages_txt if p)[:1500]
+                    except Exception:
+                        pass
+
+                snippet_text = (
+                    f"Katalog Regulasi {label} (ID: {hid} | Tahun: {hyear} | PDF Lokal: {'Tersedia' if pdf_path.exists() else 'Belum Diunduh'})\n"
+                    f"Judul: {htitle}"
+                )
+                if pdf_excerpt:
+                    snippet_text += f"\nKutipan Naskah PDF:\n{pdf_excerpt}"
+
+                results.append({
+                    "title": f"[KATALOG-{label}] {htitle} ({hid})",
+                    "url": item_url,
+                    "snippet": snippet_text[:1000],
+                    "full_content": snippet_text[:2500],
+                    "engine": f"local_catalog:{label.lower()}",
+                })
+                if len(results) >= limit:
+                    break
+        except Exception as st_exc:
+            logger.debug(f"search_local_legal_database state lookup error ({label}): {st_exc}")
+
+    # 5. Tier-2 Live Official Portal Fallback (peraturan.bpk.go.id & peraturan.go.id)
+    # Dipicu otomatis apabila hasil lokal kosong ATAU tidak ada hasil lokal yang memuat
+    # kata kunci instansi/topik utama bersama nomor & tahun yang diminta.
+    specific_agency_tokens = [
+        t for t in tokens
+        if not t.isdigit() and t not in {"uu", "pp", "perpres", "permen", "perda", "pergub", "perbup", "perwali", "nomor", "tahun"}
+    ]
+    has_strong_local_match = False
+    if results:
+        if not specific_agency_tokens and not (target_num and target_year):
+            has_strong_local_match = True
+        else:
+            for r in results:
+                hay = f"{r.get('title', '')} {r.get('url', '')} {r.get('snippet', '')}".lower()
+                agency_ok = (not specific_agency_tokens) or any(tok in hay for tok in specific_agency_tokens)
+                num_ok = (not target_num) or bool(re.search(rf"\b{re.escape(str(target_num).lower())}\b", hay))
+                year_ok = (not target_year) or (str(target_year) in hay)
+                if agency_ok and num_ok and year_ok:
+                    has_strong_local_match = True
+                    break
+
+    if not has_strong_local_match:
+        try:
+            live_hits = search_official_legal_portals_live(raw_q, limit=max(2, limit))
+            if live_hits:
+                # Prioritaskan temuan live dari portal resmi di urutan teratas
+                results = live_hits + [r for r in results if r.get("url") not in {lh.get("url") for lh in live_hits}]
+        except Exception as live_exc:
+            logger.debug(f"Live official portal fallback error: {live_exc}")
+
+    return results[:limit]
+
+
+_AGENCY_EXPANSIONS: Dict[str, tuple[str, str]] = {
+    "ppn": ("Perencanaan Pembangunan Nasional", "permen-ppn-bappenas"),
+    "bappenas": ("Perencanaan Pembangunan Nasional", "permen-ppn-bappenas"),
+    "permendagri": ("Menteri Dalam Negeri", "permendagri"),
+    "kemendagri": ("Menteri Dalam Negeri", "permendagri"),
+    "permenkeu": ("Menteri Keuangan", "permenkeu"),
+    "pmk": ("Menteri Keuangan", "permenkeu"),
+    "kemenkeu": ("Menteri Keuangan", "permenkeu"),
+    "permenkes": ("Menteri Kesehatan", "permenkes"),
+    "kemenkes": ("Menteri Kesehatan", "permenkes"),
+    "permenhub": ("Menteri Perhubungan", "permenhub"),
+    "kemenhub": ("Menteri Perhubungan", "permenhub"),
+    "permendag": ("Menteri Perdagangan", "permendag"),
+    "permenperin": ("Menteri Perindustrian", "permenperin"),
+    "permentan": ("Menteri Pertanian", "permentan"),
+    "permenaker": ("Menteri Ketenagakerjaan", "permenaker"),
+    "permenpan": ("Pendayagunaan Aparatur Negara", "permenpanrb"),
+    "permenpanrb": ("Pendayagunaan Aparatur Negara", "permenpanrb"),
+    "permenkomdigi": ("Komunikasi dan Digital", "permenkomdigi"),
+    "permenkominfo": ("Komunikasi dan Informatika", "permenkomdigi"),
+    "permendikdasmen": ("Pendidikan Dasar dan Menengah", "permendikdasmen"),
+    "permendiktisaintek": ("Pendidikan Tinggi", "permendiktisaintek"),
+    "permenpu": ("Pekerjaan Umum", "permenpu"),
+    "permenpupr": ("Pekerjaan Umum", "permenpu"),
+    "permenpkp": ("Perumahan dan Kawasan Permukiman", "permenpkp"),
+    "permensos": ("Menteri Sosial", "permensos"),
+    "permenag": ("Menteri Agama", "permenag"),
+    "permenkum": ("Menteri Hukum", "permenkum"),
+    "permenkumham": ("Hukum dan Hak Asasi Manusia", "permenkum"),
+    "permenimipas": ("Imigrasi dan Pemasyarakatan", "permenimipas"),
+    "permenhut": ("Menteri Kehutanan", "permenhut"),
+    "permendespdt": ("Desa dan Pembangunan Daerah Tertinggal", "permendespdt"),
+    "permendes": ("Desa", "permendespdt"),
+    "permenatrbpn": ("Agraria dan Tata Ruang", "permen-atrbpn"),
+    "atrbpn": ("Agraria dan Tata Ruang", "permen-atrbpn"),
+    "esdm": ("Energi dan Sumber Daya Mineral", "permen-esdm"),
+    "permenesdm": ("Energi dan Sumber Daya Mineral", "permen-esdm"),
+    "kkp": ("Kelautan dan Perikanan", "permenkkp"),
+    "permenkkp": ("Kelautan dan Perikanan", "permenkkp"),
+}
+
+
+def search_official_legal_portals_live(query: str, limit: int = 3) -> List[Dict[str, Any]]:
+    """
+    Tier-2 Live Official Portal Browsing ke `peraturan.bpk.go.id` dan `peraturan.go.id`.
+    Digunakan saat data regulasi belum tersedia di database lokal.
+    Mengekstrak metadata resmi, abstrak/konsiderans, dan kutipan PDF secara real-time.
+    """
+    import subprocess
+    from urllib.parse import quote_plus
+    from pathlib import Path
+    try:
+        from bs4 import BeautifulSoup
+    except ImportError:
+        return []
+
+    raw_q = (query or "").strip()
+    if not raw_q:
+        return []
+
+    year_matches = re.findall(r"\b(19\d{2}|20\d{2})\b", raw_q)
+    num_match = re.search(r"(?:nomor|no\.?)\s*(\d+[a-zA-Z0-9/\-]*)", raw_q, flags=re.I)
+    if not num_match:
+        # Fallback pola seperti "Permen PPN 7 2025" atau "UU 23/2014"
+        slash_m = re.search(r"\b(\d{1,4})\s*/\s*(19\d{2}|20\d{2})\b", raw_q)
+        if slash_m:
+            target_num = slash_m.group(1)
+            if not year_matches:
+                year_matches = [slash_m.group(2)]
+        else:
+            num_tokens = [t for t in re.findall(r"\b\d{1,4}\b", raw_q) if t not in year_matches]
+            target_num = num_tokens[0] if num_tokens else None
+    else:
+        target_num = num_match.group(1)
+
+    target_year = year_matches[0] if year_matches else ""
+
+    stop_words = {
+        "tentang", "mengenai", "dalam", "untuk", "dengan", "yang", "dari", "pada",
+        "oleh", "atau", "dan", "ini", "itu", "apa", "bagaimana", "jelaskan", "cari",
+        "carikan", "tolong", "aturan", "regulasi", "peraturan", "tahun", "nomor", "no",
+        "permen", "menteri", "undang", "pemerintah", "presiden",
+    }
+    raw_tokens = [
+        t.lower()
+        for t in re.split(r"[^\w]+", raw_q)
+        if len(t) >= 2 and not t.isdigit()
+    ]
+
+    expanded_kw = ""
+    candidate_goid_prefixes: List[str] = []
+    for tok in raw_tokens:
+        if tok in _AGENCY_EXPANSIONS:
+            exp_name, slug_pref = _AGENCY_EXPANSIONS[tok]
+            if not expanded_kw:
+                expanded_kw = exp_name
+            if slug_pref not in candidate_goid_prefixes:
+                candidate_goid_prefixes.append(slug_pref)
+
+    if not candidate_goid_prefixes:
+        q_low = raw_q.lower()
+        if re.search(r"\b(uu|undang-undang)\b", q_low):
+            candidate_goid_prefixes.append("uu")
+        elif re.search(r"\b(pp|peraturan pemerintah)\b", q_low):
+            candidate_goid_prefixes.append("pp")
+        elif re.search(r"\b(perpres|peraturan presiden)\b", q_low):
+            candidate_goid_prefixes.append("perpres")
+
+    if not expanded_kw:
+        topic_tokens = [t for t in raw_tokens if t not in stop_words]
+        expanded_kw = " ".join(topic_tokens[:4])
+
+    def _curl_html(url: str, timeout: int = 12) -> str:
+        try:
+            cmd = [
+                "curl", "-s", "-L", "-m", str(timeout),
+                "-A", "Mozilla/5.0 (X11; Linux x86_64) MCP-Vane-Live/2.0",
+                url,
+            ]
+            out = subprocess.check_output(cmd, stderr=subprocess.DEVNULL)
+            return out.decode("utf-8", errors="ignore")
+        except Exception:
+            return ""
+
+    live_results: List[Dict[str, Any]] = []
+    seen_urls: set = set()
+
+    # ── A. Live Lookup ke peraturan.bpk.go.id ───────────────────────────────
+    bpk_params = []
+    if expanded_kw:
+        bpk_params.append(f"keywords={quote_plus(expanded_kw)}")
+    if target_num:
+        bpk_params.append(f"nomor={quote_plus(str(target_num))}")
+    if target_year:
+        bpk_params.append(f"tahun={quote_plus(str(target_year))}")
+
+    if bpk_params:
+        bpk_search_url = f"https://peraturan.bpk.go.id/Search?{'&'.join(bpk_params)}"
+        search_html = _curl_html(bpk_search_url, timeout=12)
+        if search_html:
+            soup = BeautifulSoup(search_html, "html.parser")
+            candidates = []
+            seen_d_urls = set()
+            for a in soup.find_all("a", href=True):
+                href = a["href"]
+                if href.startswith("/Details/"):
+                    full_u = f"https://peraturan.bpk.go.id{href}"
+                    if full_u in seen_d_urls:
+                        continue
+                    seen_d_urls.add(full_u)
+                    title_txt = a.get_text(" ", strip=True)
+                    score = sum(2 if tok in href.lower() else 1 for tok in raw_tokens if tok in f"{href} {title_txt}".lower())
+                    if target_num and f"-no-{target_num}-" in href.lower():
+                        score += 4
+                    if target_year and f"-tahun-{target_year}" in href.lower():
+                        score += 4
+                    candidates.append((score, full_u, title_txt))
+
+            candidates.sort(key=lambda x: x[0], reverse=True)
+            for _sc, detail_url, short_title in candidates[: min(2, limit)]:
+                d_html = _curl_html(detail_url, timeout=12)
+                if not d_html:
+                    continue
+                dsoup = BeautifulSoup(d_html, "html.parser")
+                h1 = dsoup.find("h1")
+                full_title = h1.get_text(" ", strip=True) if h1 else short_title
+
+                meta_dict: Dict[str, str] = {}
+                for row in dsoup.find_all("div", class_="row"):
+                    cols = row.find_all("div", recursive=False)
+                    if len(cols) >= 2:
+                        k = cols[0].get_text(" ", strip=True).rstrip(":")
+                        v = cols[1].get_text(" ", strip=True)
+                        if k and v and len(k) < 40:
+                            meta_dict[k] = v
+
+                pdf_link = dsoup.find("a", href=lambda h: h and ("/Download/" in h or "/Read/" in h or h.lower().endswith(".pdf")))
+                pdf_url = ""
+                if pdf_link and pdf_link.get("href"):
+                    ph = pdf_link["href"]
+                    pdf_url = f"https://peraturan.bpk.go.id{ph}" if ph.startswith("/") else ph
+
+                abstrak = meta_dict.get("ABSTRAK", "")
+                catatan = meta_dict.get("CATATAN", "")
+                judul_meta = meta_dict.get("Judul") or full_title
+                status_meta = meta_dict.get("Status", "Berlaku")
+                sumber_meta = meta_dict.get("Sumber", "-")
+                tgl_penetapan = meta_dict.get("Tanggal Penetapan", "-")
+                tgl_pengundangan = meta_dict.get("Tanggal Pengundangan", "-")
+
+                full_body = (
+                    f"[LIVE PORTAL BPK RI] {judul_meta}\n"
+                    f"• Status: {status_meta} | Sumber: {sumber_meta}\n"
+                    f"• Ditetapkan: {tgl_penetapan} | Diundangkan: {tgl_pengundangan}\n"
+                    f"• Tautan Resmi: {detail_url}\n"
+                )
+                if pdf_url:
+                    full_body += f"• Tautan PDF: {pdf_url}\n"
+                if catatan:
+                    full_body += f"• Catatan: {catatan}\n"
+                if abstrak:
+                    full_body += f"\nKonsiderans, Dasar Hukum & Pokok Pengaturan (Abstrak Resmi BPK):\n{abstrak}"
+
+                seen_urls.add(detail_url)
+                live_results.append({
+                    "title": f"[LIVE-BPK] {judul_meta}",
+                    "url": detail_url,
+                    "snippet": full_body[:1200],
+                    "full_content": full_body[:3000],
+                    "engine": "live_portal:peraturan.bpk.go.id",
+                })
+
+    # ── B. Live Lookup ke peraturan.go.id (Slug Resolution & PDF Extract) ────
+    if target_num and target_year and candidate_goid_prefixes and len(live_results) < limit:
+        pdf_cache_dir = Path("/home/aseps/MCP/storage/documents/peraturan_goid")
+        pdf_cache_dir.mkdir(parents=True, exist_ok=True)
+        for pref in candidate_goid_prefixes[:2]:
+            slug = f"{pref}-no-{target_num}-tahun-{target_year}"
+            goid_url = f"https://peraturan.go.id/id/{slug}"
+            if goid_url in seen_urls:
+                continue
+            g_html = _curl_html(goid_url, timeout=12)
+            if not g_html or "Tidak Ditemukan" in g_html or "<h1" not in g_html:
+                continue
+            gsoup = BeautifulSoup(g_html, "html.parser")
+            gh1 = gsoup.find("h1")
+            gtitle = gh1.get_text(" ", strip=True) if gh1 else slug
+            if not gtitle or "404" in gtitle or "not found" in gtitle.lower():
+                continue
+
+            gmeta: Dict[str, str] = {}
+            for tr in gsoup.find_all("tr"):
+                th = tr.find("th")
+                tds = tr.find_all("td")
+                if th and tds:
+                    k = th.get_text(" ", strip=True).rstrip(":")
+                    v = tds[0].get_text(" ", strip=True)
+                    if k and v:
+                        gmeta[k] = v
+
+            pdf_a = gsoup.find("a", href=lambda h: h and h.lower().endswith(".pdf"))
+            g_pdf_url = ""
+            if pdf_a and pdf_a.get("href"):
+                href_p = pdf_a["href"]
+                g_pdf_url = f"https://peraturan.go.id{href_p}" if href_p.startswith("/") else href_p
+
+            pdf_text_snippet = ""
+            if g_pdf_url:
+                local_pdf = pdf_cache_dir / f"{slug}.pdf"
+                if not local_pdf.exists() or local_pdf.stat().st_size < 1000:
+                    try:
+                        subprocess.run(
+                            ["curl", "-s", "-L", "-m", "15", "-A", "Mozilla/5.0 MCP-Vane-Live/2.0", "-o", str(local_pdf), g_pdf_url],
+                            check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                        )
+                    except Exception:
+                        pass
+                if local_pdf.exists() and local_pdf.stat().st_size > 1000:
+                    try:
+                        import fitz
+                        try:
+                            fitz.TOOLS.mupdf_display_errors(False)
+                        except Exception:
+                            pass
+                        with fitz.open(str(local_pdf)) as doc:
+                            pages = [doc[i].get_text("text").strip() for i in range(min(3, len(doc)))]
+                            pdf_text_snippet = "\n\n".join(p for p in pages if p)[:2000]
+                    except Exception:
+                        pass
+
+            g_meta_lines = "\n".join(f"• {k}: {v}" for k, v in list(gmeta.items())[:10])
+            g_body = (
+                f"[LIVE PORTAL PERATURAN.GO.ID] {gtitle}\n"
+                f"Tautan Resmi: {goid_url}\n"
+                f"Berkas PDF: {g_pdf_url or '-'}\n"
+                f"Metadata:\n{g_meta_lines}"
+            )
+            if pdf_text_snippet:
+                g_body += f"\n\nKutipan Teks Naskah PDF Resmi:\n{pdf_text_snippet}"
+
+            seen_urls.add(goid_url)
+            live_results.append({
+                "title": f"[LIVE-GOID] {gtitle}",
+                "url": goid_url,
+                "snippet": g_body[:1200],
+                "full_content": g_body[:3000],
+                "engine": "live_portal:peraturan.go.id",
+            })
+
+    return live_results[:limit]
 
 
 
