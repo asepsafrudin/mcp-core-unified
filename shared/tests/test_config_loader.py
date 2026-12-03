@@ -151,3 +151,23 @@ class TestConfigLoader:
                     load_config("test.txt")
             finally:
                 cl.CONFIG_ROOT = original_root
+
+    def test_resolusi_fallback_ke_subdirektori_config(self):
+        """`load_config("x.yaml")` harus menemukan `config/x.yaml` (bug laten)."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            repo_root = Path(tmpdir)
+            nested = repo_root / "config"
+            nested.mkdir()
+            (nested / "ollama.yaml").write_text(
+                "ollama_endpoint: http://localhost:11434\ndefault_model: nomic-embed-text\n"
+            )
+
+            import shared.config_loader as cl
+            original_root = cl.CONFIG_ROOT
+            cl.CONFIG_ROOT = repo_root
+
+            try:
+                result = load_config("ollama.yaml")
+                assert result["default_model"] == "nomic-embed-text"
+            finally:
+                cl.CONFIG_ROOT = original_root

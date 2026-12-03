@@ -1,60 +1,99 @@
-"""Unit tests for shared.embedding_client"""
+"""Unit tests for shared.embedding_client (kontrak Fase 0, 2026-12-03).
+
+Kontrak baru: endpoint modern `/api/embed` dengan `input` (batch), fallback ke
+`/api/embeddings` legacy hanya bila `/api/embed` tidak tersedia (HTTP 404).
+"""
+
+from unittest.mock import MagicMock, patch
 
 import pytest
-from unittest.mock import patch, MagicMock
 
-from shared.embedding_client import get_embedding, OLLAMA_ENDPOINT
+from shared import embedding_client
+from shared.embedding_client import (
+    DEFAULT_EMBED_MODEL,
+    OLLAMA_ENDPOINT,
+    get_embedding,
+    get_embeddings,
+)
+
+
+def _response(payload, status_code=200, raise_error=None):
+    mock_response = MagicMock()
+    mock_response.status_code = status_code
+    mock_response.json.return_value = payload
+    mock_response.raise_for_status.side_effect = raise_error
+    return mock_response
 
 
 class TestEmbeddingClient:
     """Test cases for embedding_client.py"""
 
     def test_get_embedding_success(self):
-        """Test successful embedding retrieval"""
-        mock_response = MagicMock()
-        mock_response.json.return_value = {"embedding": [0.1, 0.2, 0.3]}
-        mock_response.raise_for_status.return_value = None
+        """Satu teks dikirim sebagai batch `input` ke /api/embed."""
+        mock_response = _response({"embeddings": [[0.1, 0.2, 0.3]]})
 
-        with patch("shared.embedding_client.requests.post", return_value=mock_response) as mock_post:
+        with patch.object(embedding_client._SESSION, "post", return_value=mock_response) as mock_post:
             result = get_embedding("Hello world")
-            
-            assert result == [0.1, 0.2, 0.3]
-            mock_post.assert_called_once()
-            call_args = mock_post.call_args
-            assert call_args[1]["json"]["prompt"] == "Hello world"
-            assert call_args[1]["json"]["model"] == "all-minilm"
+
+        assert result == [0.1, 0.2, 0.3]
+        mock_post.assert_called_once()
+        url = mock_post.call_args[0][0]
+        payload = mock_post.call_args[1]["json"]
+        assert url == f"{OLLAMA_ENDPOINT}/api/embed"
+        assert payload["input"] == ["Hello world"]
+        assert payload["model"] == DEFAULT_EMBED_MODEL
+        assert mock_post.call_args[1]["timeout"] == embedding_client.DEFAULT_TIMEOUT
+
+    def test_get_embeddings_batch_dalam_satu_permintaan(self):
+        """Banyak teks dikirim sekali jalan."""
+        mock_response = _response({"embeddings": [[1.0], [2.0]]})
+
+        with patch.object(embedding_client._SESSION, "post", return_value=mock_response) as mock_post:
+            result = get_embeddings(["satu", "dua"])
+
+        assert result == [[1.0], [2.0]]
+        assert mock_post.call_count == 1
+        assert mock_post.call_args[1]["json"]["input"] == ["satu", "dua"]
 
     def test_get_embedding_custom_model(self):
-        """Test embedding with custom model"""
-        mock_response = MagicMock()
-        mock_response.json.return_value = {"embedding": [0.4, 0.5, 0.6]}
-        mock_response.raise_for_status.return_value = None
+        """Model dapat dioverride per pemanggilan."""
+        mock_response = _response({"embeddings": [[0.4, 0.5, 0.6]]})
 
-        with patch("shared.embedding_client.requests.post", return_value=mock_response) as mock_post:
+        with patch.object(embedding_client._SESSION, "post", return_value=mock_response) as mock_post:
             result = get_embedding("Test text", model="custom-model")
-            
-            assert result == [0.4, 0.5, 0.6]
-            call_args = mock_post.call_args
-            assert call_args[1]["json"]["model"] == "custom-model"
+
+        assert result == [0.4, 0.5, 0.6]
+        assert mock_post.call_args[1]["json"]["model"] == "custom-model"
+
+    def test_fallback_ke_endpoint_legacy_saat_404(self):
+        """Ollama lama tanpa /api/embed harus jatuh ke /api/embeddings."""
+        legacy = _response({"embedding": [0.9, 0.8]})
+        not_found = _response({"error": "not found"}, status_code=404)
+
+        with patch.object(
+            embedding_client._SESSION, "post", side_effect=[not_found, legacy]
+        ) as mock_post:
+            result = get_embedding("Test")
+
+        assert result == [0.9, 0.8]
+        assert mock_post.call_args[0][0].endswith("/api/embeddings")
+        assert mock_post.call_args[1]["json"]["prompt"] == "Test"
 
     def test_get_embedding_http_error(self):
-        """Test handling of HTTP errors"""
-        mock_response = MagicMock()
-        mock_response.raise_for_status.side_effect = Exception("HTTP 500")
+        """Error dari Ollama tidak boleh ditelan; dilempar sebagai ValueError."""
+        mock_response = _response({"error": "model not loaded"}, status_code=500)
 
-        with patch("shared.embedding_client.requests.post", return_value=mock_response):
-            with pytest.raises(Exception, match="HTTP 500"):
+        with patch.object(embedding_client._SESSION, "post", return_value=mock_response):
+            with pytest.raises(ValueError, match="model not loaded"):
                 get_embedding("Test")
 
     def test_get_embedding_missing_key(self):
-        """Test handling of missing embedding key in response"""
-        mock_response = MagicMock()
-        mock_response.json.return_value = {"data": [0.1, 0.2]}
-        mock_response.raise_for_status.return_value = None
+        """Respons tanpa `embeddings` dianggap gagal, bukan vektor kosong."""
+        mock_response = _response({"data": [0.1, 0.2]})
 
-        with patch("shared.embedding_client.requests.post", return_value=mock_response):
-            result = get_embedding("Test")
-            assert result == []  # Should return empty list when key missing
+        with patch.object(embedding_client._SESSION, "post", return_value=mock_response):
+            with pytest.raises(ValueError):
+                get_embedding("Test")
 
     def test_ollama_endpoint_default(self):
         """Test default Ollama endpoint"""

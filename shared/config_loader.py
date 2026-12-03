@@ -31,6 +31,23 @@ def _load_json(path: Path) -> Dict[str, Any]:
     with path.open("r", encoding="utf-8") as f:
         return json.load(f)
 
+def _resolve_config_path(filename: str) -> Path:
+    """Resolusi berkas konfigurasi.
+
+    Urutan: ``CONFIG_ROOT/<filename>`` lalu ``CONFIG_ROOT/config/<filename>``.
+    Fallback kedua menutup bug laten: pemanggil menulis ``load_config("ollama.yaml")``
+    padahal berkasnya ada di ``config/ollama.yaml`` sehingga konfigurasi tidak
+    pernah terbaca dan default hardcode yang dipakai.
+    """
+    direct = CONFIG_ROOT / filename
+    if direct.is_file():
+        return direct
+    nested = CONFIG_ROOT / "config" / filename
+    if nested.is_file():
+        return nested
+    return direct
+
+
 def load_config(filename: str) -> Dict[str, Any]:
     """Load a configuration file from the `config/` directory.
 
@@ -38,7 +55,7 @@ def load_config(filename: str) -> Dict[str, Any]:
     environment variable that matches a top‑level key (case‑insensitive) will override the
     value from the file.
     """
-    config_path = CONFIG_ROOT / filename
+    config_path = _resolve_config_path(filename)
     if not config_path.is_file():
         raise FileNotFoundError(f"Configuration file not found: {config_path}")
 
