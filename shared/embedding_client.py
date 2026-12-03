@@ -56,6 +56,12 @@ DEFAULT_TIMEOUT = float(
     os.environ.get("OLLAMA_EMBED_TIMEOUT") or _ollama_cfg.get("timeout_seconds", 30)
 )
 
+# Ukuran sub-batch. Satu permintaan besar (mis. 200 chunk x 1.000 karakter) dapat
+# melewati timeout server; dipecah agar setiap permintaan tetap singkat.
+MAX_BATCH_SIZE = int(
+    os.environ.get("OLLAMA_EMBED_BATCH_SIZE") or _ollama_cfg.get("embed_batch_size", 16)
+)
+
 _SESSION = requests.Session()
 
 # Batas pemotongan bertahap bila satu chunk melebihi konteks model embedding.
@@ -158,25 +164,35 @@ def _embed_legacy_safe(text: str, model: str, timeout: float) -> List[float]:
 def get_embeddings(
     texts: Iterable[str] | str, model: Optional[str] = None
 ) -> List[List[float]]:
-    """Hitung embedding untuk banyak teks (batch bila server mendukung).
+    """Hitung embedding untuk banyak teks secara sub-batch.
 
-    Bila batch ditolak (mis. satu chunk melebihi konteks model), permintaan
-    diulang per teks dengan pemotongan bertahap sehingga tidak ada chunk yang
-    hilang diam-diam.
+    Teks dipecah menjadi kelompok ``MAX_BATCH_SIZE`` agar satu permintaan tidak
+    melewati timeout server. Bila satu kelompok ditolak (mis. satu chunk
+    melebihi konteks model), hanya kelompok itu yang diulang per teks dengan
+    pemotongan bertahap.
     """
     batch = _as_text_list(texts)
     if not batch:
         return []
     chosen = model or DEFAULT_EMBED_MODEL
-    try:
-        vectors = _embed_batch(batch, chosen, DEFAULT_TIMEOUT)
-    except Exception as exc:  # noqa: BLE001 - fallback per teks
-        logger.warning("embedding_batch_rejected: %s", str(exc))
-        return [_embed_one_safe(text, chosen, DEFAULT_TIMEOUT) for text in batch]
-    if vectors is not None:
-        return vectors
-    # HTTP 404: server Ollama lama -> seluruh batch lewat endpoint legacy.
-    return [_embed_legacy_safe(text, chosen, DEFAULT_TIMEOUT) for text in batch]
+
+    vectors: List[List[float]] = []
+    for offset in range(0, len(batch), MAX_BATCH_SIZE):
+        window = batch[offset:offset + MAX_BATCH_SIZE]
+        try:
+            part = _embed_batch(window, chosen, DEFAULT_TIMEOUT)
+        except Exception as exc:  # noqa: BLE001 - fallback per teks untuk kelompok ini
+            logger.warning(
+                "embedding_batch_rejected: size=%d error=%s", len(window), str(exc)
+            )
+            vectors.extend(_embed_one_safe(text, chosen, DEFAULT_TIMEOUT) for text in window)
+            continue
+        if part is None:
+            # HTTP 404: server Ollama lama -> kelompok ini lewat endpoint legacy.
+            vectors.extend(_embed_legacy_safe(text, chosen, DEFAULT_TIMEOUT) for text in window)
+        else:
+            vectors.extend(part)
+    return vectors
 
 
 def get_embedding(text: str, model: Optional[str] = None) -> List[float]:

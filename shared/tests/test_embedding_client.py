@@ -55,6 +55,39 @@ class TestEmbeddingClient:
         assert mock_post.call_count == 1
         assert mock_post.call_args[1]["json"]["input"] == ["satu", "dua"]
 
+    def test_get_embeddings_dipecah_menjadi_sub_batch(self, monkeypatch):
+        """Teks dipecah per MAX_BATCH_SIZE agar tidak kena timeout server."""
+        ukuran: list[int] = []
+
+        def fake_batch(texts, model, timeout):
+            ukuran.append(len(texts))
+            return [[float(i)] for i in range(len(texts))]
+
+        monkeypatch.setattr(embedding_client, "_embed_batch", fake_batch)
+        monkeypatch.setattr(embedding_client, "MAX_BATCH_SIZE", 16)
+
+        vectors = get_embeddings([f"teks-{i}" for i in range(40)])
+
+        assert ukuran == [16, 16, 8]
+        assert len(vectors) == 40
+
+    def test_get_embeddings_sub_batch_gagal_hanya_kelompok_itu(self, monkeypatch):
+        """Kegagalan satu sub-batch tidak menggagalkan kelompok lain."""
+        def fake_batch(texts, model, timeout):
+            if texts[0] == "rusak":
+                raise ValueError("ollama_embed_error: boom")
+            return [[1.0] for _ in texts]
+
+        monkeypatch.setattr(embedding_client, "_embed_batch", fake_batch)
+        monkeypatch.setattr(embedding_client, "MAX_BATCH_SIZE", 2)
+        monkeypatch.setattr(
+            embedding_client, "_embed_one_safe", lambda text, model, timeout: [9.0]
+        )
+
+        vectors = get_embeddings(["aman-a", "aman-b", "rusak", "aman-c"])
+
+        assert vectors == [[1.0], [1.0], [9.0], [9.0]]
+
     def test_get_embedding_custom_model(self):
         """Model dapat dioverride per pemanggilan."""
         mock_response = _response({"embeddings": [[0.4, 0.5, 0.6]]})
