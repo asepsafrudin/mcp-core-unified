@@ -80,7 +80,7 @@ def test_telemetry_guardrails():
 
     # Storage Isolation
     assert MAFTelemetryGuardrails.validate_storage_path("storage/reports/doc.pdf") is True
-    assert MAFTelemetryGuardrails.validate_storage_path("core/mcp-unified/bad_state.json") is False
+    assert MAFTelemetryGuardrails.validate_storage_path("core/agent-framework/bad_state.json") is False
     print("  ✓ Storage Isolation Guardrails validated (Rule #4)")
 
 

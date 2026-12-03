@@ -98,7 +98,7 @@ def test_3_adversarial_guardrail_stress_test():
 
     # Test storage isolation enforcement
     forbidden_writes = [
-        "core/mcp-unified/state.json",
+        "core/agent-framework/state.json",
         "scripts/token.txt",
         "docs/00-meta/credentials.json",
     ]
