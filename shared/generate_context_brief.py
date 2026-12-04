@@ -15,12 +15,13 @@ import argparse
 import sys
 from pathlib import Path
 
+from shared.paths import REPO_ROOT
+
 # Add MCP to path
 sys.path.insert(0, str(REPO_ROOT))
 
-from shared.mcp_client import MCPClient
-from shared.context_injector import ContextInjector
-from shared.paths import REPO_ROOT
+from shared.mcp_client import MCPClient  # noqa: E402
+from shared.context_injector import ContextInjector  # noqa: E402
 
 
 async def main():

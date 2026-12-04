@@ -21,9 +21,10 @@ import subprocess
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from shared.paths import REPO_ROOT
+
 logger = logging.getLogger("lightpanda_adapter")
 
-from shared.paths import REPO_ROOT
 DEFAULT_BIN = REPO_ROOT / "bin" / "lightpanda"
 DEFAULT_CDP_URL = os.getenv("LIGHTPANDA_CDP_URL", "ws://127.0.0.1:9222/")
 RUNNER_SCRIPT = REPO_ROOT / "scripts" / "run_lightpanda_daemon.sh"
