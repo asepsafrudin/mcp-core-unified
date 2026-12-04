@@ -23,7 +23,7 @@ from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger("lightpanda_adapter")
 
-REPO_ROOT = Path("/home/aseps/MCP")
+from shared.paths import REPO_ROOT
 DEFAULT_BIN = REPO_ROOT / "bin" / "lightpanda"
 DEFAULT_CDP_URL = os.getenv("LIGHTPANDA_CDP_URL", "ws://127.0.0.1:9222/")
 RUNNER_SCRIPT = REPO_ROOT / "scripts" / "run_lightpanda_daemon.sh"

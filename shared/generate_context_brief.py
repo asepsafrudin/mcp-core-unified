@@ -16,10 +16,11 @@ import sys
 from pathlib import Path
 
 # Add MCP to path
-sys.path.insert(0, str(Path("/home/aseps/MCP")))
+sys.path.insert(0, str(REPO_ROOT))
 
 from shared.mcp_client import MCPClient
 from shared.context_injector import ContextInjector
+from shared.paths import REPO_ROOT
 
 
 async def main():

@@ -7,6 +7,8 @@ from pathlib import Path
 from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from shared.paths import REPO_ROOT
+
 # Anchor .env to the repository root (this file lives at <root>/shared/config.py),
 # so servers always load the project's credentials regardless of the process CWD
 # (e.g. when spawned by an editor with a different working directory).
@@ -26,9 +28,9 @@ class Settings(BaseSettings):
     )
 
     # Core
-    mcp_root: Path = Path("/home/aseps/MCP")
+    mcp_root: Path = REPO_ROOT
     log_level: str = "INFO"
-    allowed_directories: list[str] = ["/home/aseps/MCP", "/home/aseps/Workspace", "/tmp"]
+    allowed_directories: list[str] = [str(REPO_ROOT), "/home/aseps/Workspace", "/tmp"]
     max_file_size_mb: int = 10
 
     # PostgreSQL + pgvector
@@ -46,7 +48,7 @@ class Settings(BaseSettings):
     ollama_chat_model: str = "llama3.2"
 
     # Rust filesystem bridge
-    rust_fs_binary: Path = Path("/home/aseps/MCP/bin/rust-mcp-filesystem")
+    rust_fs_binary: Path = REPO_ROOT / "bin" / "rust-mcp-filesystem"
 
     # Optional integrations
     gmail_credentials_path: Path | None = None
@@ -90,8 +92,8 @@ class Settings(BaseSettings):
     runpod_api_key_surya_ocr: str | None = None
 
     # SQLite memory & knowledge (local-first default)
-    memory_db_path: Path = Path("/home/aseps/MCP/data/memory_v2.db")
-    knowledge_db_path: Path = Path("/home/aseps/MCP/data/knowledge_v2.db")
+    memory_db_path: Path = REPO_ROOT / "data" / "memory_v2.db"
+    knowledge_db_path: Path = REPO_ROOT / "data" / "knowledge_v2.db"
 
     # Workspace knowledge
     workspace_root: Path = Path("/home/aseps/Workspace")
