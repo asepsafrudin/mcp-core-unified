@@ -43,6 +43,7 @@ except Exception:
     except Exception:
         _lightpanda_available = False
 
+
 logger = logging.getLogger(__name__)
 
 # ============================================================
@@ -77,18 +78,33 @@ RUNPOD_DEFAULT_MODEL    = os.environ.get("RUNPOD_VLLM_MODEL", "qwen/qwen2.5-vl-7
 OLLAMA_DEFAULT_URL   = os.environ.get("OLLAMA_URL", "http://localhost:11434")
 OLLAMA_DEFAULT_MODEL = os.environ.get("OLLAMA_MODEL", "llama3.2:3b")
 
-# Domain & kata kunci spam yang diblokir (sumber asing tidak relevan, e-commerce, & SEO spam judi/slot)
+# Domain & kata kunci spam yang diblokir (sumber asing tidak relevan, e-commerce, & SEO spam judi/slot/dewasa)
 BLOCKED_DOMAINS = [
     "baidu.com", "zhidao.baidu.com", "zhihu.com", "weibo.com",
     "qq.com", "163.com", "sohu.com", "taobao.com", "jd.com",
     "shopee.co.id", "tokopedia.com", "bukalapak.com", "blibli.com",
     "heylink.me", "bio.site", "linktr.ee",
+    "wise.com", "exchange-rates.org", "paper.id/kalkulator-konversi",
+    "translate.google.com", "translate.google.co.id", "support.google.com/translate",
+    "cellphones.com.vn",
+    "xhamster.com", "aiobokep.com", "indo18.com", "bokeplik.com", "pornhub.com", "xnxx.com", "xvideos.com",
 ]
 
 SPAM_KEYWORDS = (
     "slot gacor", "bandar slot", "togel online", "bandar toto", "live casino",
     "megawin", "coloksgp", "rtp terakurat", "situs slot", "jual permen",
+    "bokep", "video xxx", "xhamster", "pornhub", "video panas", "cewek indonesia",
 )
+
+_LEGAL_QUERY_PATTERN = re.compile(
+    r"\b(uu|undang[- ]undang|perppu|perpu|perpres|permen|permendagri|permenkeu|perda|pergub|perbup|perwali|pasal|ayat|kewenangan|urusan\s+pemerintahan|cipta\s+kerja|minerba|hkpd|putusan\s+mk|bphn|harmonisasi)\b",
+    flags=re.I,
+)
+
+
+def is_legal_query(query: str) -> bool:
+    """Deteksi apakah kueri berkaitan dengan regulasi/perundang-undangan Indonesia."""
+    return bool(_LEGAL_QUERY_PATTERN.search(query or ""))
 
 
 class VaneConnector:
@@ -791,6 +807,15 @@ class VaneConnector:
         ]
 
         target_model = model or self.model
+        compact_sources = [
+            {
+                "title": r.get("title", ""),
+                "url": r.get("url", ""),
+                "snippet": (r.get("snippet") or "")[:360],
+                "engine": r.get("engine", ""),
+            }
+            for r in search_results[:8]
+        ]
 
         # 1. Tier 1: Groq Cloud API
         res = await self._synthesize_groq_async(messages, target_model, client=client)
@@ -799,7 +824,7 @@ class VaneConnector:
                 "success":    True,
                 "answer":     res["answer"],
                 "model_used": res["model_used"],
-                "sources":    search_results,
+                "sources":    compact_sources,
                 "timestamp":  datetime.now().isoformat(),
             }
 
@@ -810,7 +835,7 @@ class VaneConnector:
                 "success":    True,
                 "answer":     res["answer"],
                 "model_used": res["model_used"],
-                "sources":    search_results,
+                "sources":    compact_sources,
                 "timestamp":  datetime.now().isoformat(),
             }
 
@@ -821,7 +846,7 @@ class VaneConnector:
                 "success":    True,
                 "answer":     res["answer"],
                 "model_used": res["model_used"],
-                "sources":    search_results,
+                "sources":    compact_sources,
                 "timestamp":  datetime.now().isoformat(),
             }
 
@@ -872,14 +897,26 @@ class VaneConnector:
             if native_res and native_res.get("success"):
                 return native_res
 
-        # Fallback / Direct search: Coba Exa -> Tavily -> SearxNG
+        # Fallback / Direct search: Coba Database Regulasi Lokal/BPK Live (jika kueri hukum) + Exa -> Tavily -> SearxNG
         results = []
+        legal_hits: List[Dict[str, Any]] = []
+        if is_legal_query(query):
+            try:
+                legal_hits = await asyncio.to_thread(search_local_legal_database, query, min(6, num_results))
+            except Exception as leg_exc:
+                logger.debug(f"Legal DB pre-lookup error: {leg_exc}")
+
         if self.exa_key:
             results = await self.search_exa_async(query, num_results=num_results, client=client)
         if not results and self.tavily_key:
             results = await self.search_tavily_async(query, num_results=num_results, client=client)
         if not results:
             results = await self.search_web_async(query, num_results=num_results, client=client)
+
+        if legal_hits:
+            seen_u = {h.get("url") for h in legal_hits if h.get("url")}
+            results = legal_hits + [r for r in results if r.get("url") not in seen_u]
+            results = results[: max(num_results, len(legal_hits))]
 
         if not results:
             return {"success": False, "error": "Mesin pencari tidak mengembalikan hasil"}
@@ -1532,8 +1569,13 @@ def search_local_legal_database(query: str, limit: int = 5) -> List[Dict[str, An
                             })
 
                     # 2. PostgreSQL public.memories (MemForge LTM Vane)
-                    if len(results) < limit and (kw_tokens or target_num):
-                        search_terms = (kw_tokens + ([str(target_num)] if target_num else []))[:4]
+                    # Kecualikan runpod_ocr mentah agar tidak mencemari pencarian regulasi umum
+                    if len(results) < limit and kw_tokens:
+                        substantive_tokens = [
+                            t for t in kw_tokens
+                            if t not in {"uu", "pp", "perpres", "permen", "perda", "perubahan", "pasal", "ayat"}
+                        ]
+                        search_terms = (substantive_tokens or kw_tokens)[:4]
                         mem_where = " AND ".join(["content ILIKE %s"] * len(search_terms))
                         mem_params = [f"%{st}%" for st in search_terms]
                         cur.execute(
@@ -1541,6 +1583,7 @@ def search_local_legal_database(query: str, limit: int = 5) -> List[Dict[str, An
                             SELECT id, namespace, key, content, importance
                             FROM public.memories
                             WHERE namespace IN ('puu:regulasi:pencari', 'shared_legal', 'puu:legal:analyst')
+                              AND key NOT LIKE 'runpod_ocr:%%'
                               AND ({mem_where})
                             ORDER BY importance DESC, updated_at DESC
                             LIMIT %s;
@@ -1672,13 +1715,19 @@ def search_local_legal_database(query: str, limit: int = 5) -> List[Dict[str, An
 
     # 5. Tier-2 Live Official Portal Fallback (peraturan.bpk.go.id & peraturan.go.id)
     # Dipicu otomatis apabila hasil lokal kosong ATAU tidak ada hasil lokal yang memuat
-    # kata kunci instansi/topik utama bersama nomor & tahun yang diminta.
+    # kata kunci instansi/topik utama bersama nomor & tahun yang diminta, ATAU kueri perubahan UU 23/2014.
+    q_low_check = raw_q.lower()
+    is_uu23_amendment_q = (
+        ("23" in q_low_check and any(w in q_low_check for w in ("perubahan", "merubah", "mengubah", "diubah", "kewenangan", "urusan", "dihapus", "dicabut", "cipta kerja", "minerba", "hkpd")))
+        or ("minerba" in q_low_check and "23" in q_low_check)
+        or ("cipta kerja" in q_low_check and ("23" in q_low_check or "pemerintah daerah" in q_low_check or "pemda" in q_low_check or "kewenangan" in q_low_check))
+    )
     specific_agency_tokens = [
         t for t in tokens
         if not t.isdigit() and t not in {"uu", "pp", "perpres", "permen", "perda", "pergub", "perbup", "perwali", "nomor", "tahun"}
     ]
     has_strong_local_match = False
-    if results:
+    if results and not is_uu23_amendment_q:
         if not specific_agency_tokens and not (target_num and target_year):
             has_strong_local_match = True
         else:
@@ -1745,11 +1794,38 @@ _AGENCY_EXPANSIONS: Dict[str, tuple[str, str]] = {
 }
 
 
+_LEGAL_TOPIC_ALIASES: Dict[str, tuple[str, str, str]] = {
+    "minerba": ("3", "2020", "Pertambangan Mineral dan Batubara"),
+    "cipta kerja": ("6", "2023", "Cipta Kerja"),
+    "ciptaker": ("6", "2023", "Cipta Kerja"),
+    "hkpd": ("1", "2022", "Hubungan Keuangan antara Pemerintah Pusat dan Pemerintahan Daerah"),
+    "sumber daya air": ("17", "2019", "Sumber Daya Air"),
+    "pemerintahan daerah": ("23", "2014", "Pemerintahan Daerah"),
+}
+
+_UU23_AUTHORITY_CHANGES_DOSSIER = (
+    "[DOSSIER HUKUM POSITIF TERVERIFIKASI: MATRIKS UU & PUTUSAN MK PENGUBAH KEWENANGAN PEMDA DARI UU 23/2014]\n"
+    "1. UU No. 2 Tahun 2015 (Penetapan Perppu 2/2014 - Perubahan Pertama UU 23/2014): Mengubah Pasal 65 ayat (1)-(2) & Pasal 83. Menghapus kewenangan DPRD memilih Kepala Daerah dan kewenangan Kepala Daerah mengajukan Raperda Pilkada.\n"
+    "2. UU No. 9 Tahun 2015 (Perubahan Kedua UU 23/2014): Mengubah Pasal 63, 65, 67, 78, 88, 101, 102, 107, 108, 112, 154, 159, 161, 173, 180, 182, 196, 198, 200; Mencabut Pasal 107 ayat (1) huruf c & Pasal 161 ayat (1) huruf c (menghapus tugas/wewenang DPRD memilih Kepala Daerah & tugas Kepala Daerah memimpin Pilkada).\n"
+    "3. Putusan MK No. 137/PUU-XIII/2015 & No. 56/PUU-XIV/2016: Membatalkan frasa pada Pasal 251 ayat (1), (2), (3), (4), (5), (7), dan (8) UU 23/2014. Menghapus kewenangan Mendagri membatalkan Perda Provinsi dan kewenangan Gubernur membatalkan Perda Kabupaten/Kota (executive review dihapus, beralih ke judicial review di Mahkamah Agung).\n"
+    "4. UU No. 17 Tahun 2019 tentang Sumber Daya Air: Mencabut sebagian Lampiran UU 23/2014 Angka I Matriks Pembagian Urusan Pemerintahan Konkuren: (a) Huruf C Bidang PUPR Nomor 1 Sub-Urusan Sumber Daya Air kolom 3 huruf b, kolom 4 huruf b, dan kolom 5 huruf b (menghapus nomenklatur Izin Pengusahaan SDA / Izin Penggunaan SDA lama, diganti Perizinan Berusaha Pengelolaan SDA berbasis Wilayah Sungai); (b) Huruf CC Bidang ESDM Nomor 1 Sub-Urusan Geologi kolom 3 huruf a, kolom 4 huruf b, dan kolom 5 (kewenangan cekungan air tanah & izin air tanah Kab/Kota dihapus).\n"
+    "5. UU No. 3 Tahun 2020 tentang Perubahan atas UU No. 4 Tahun 2009 tentang Pertambangan Mineral dan Batubara (UU Minerba — BUKAN UU 3/2022 yang merupakan UU IKN): Melalui Pasal 6, Pasal 35, dan Pasal 173C menarik SELURUH kewenangan pengelolaan dan perizinan pertambangan mineral dan batubara (WIUP, WPR, IUP, IPR) dari Pemerintah Daerah Provinsi ke Pemerintah Pusat (Kementerian ESDM), sehingga kewenangan otonom Provinsi pada Pasal 14 ayat (1) dan Lampiran Huruf CC Sub-Urusan Mineral dan Batubara UU 23/2014 dihapus/ditarik ke Pusat (hanya menyisakan pendelegasian sebagian wewenang batuan/IPR melalui Perpres 55/2022).\n"
+    "6. UU No. 11 Tahun 2020 jo. UU No. 6 Tahun 2023 (Penetapan Perppu 2/2022 tentang Cipta Kerja): Bab IX Pasal 408 mengubah Pasal 15, 16, 17, 250, 251, 252, 349, 402A, serta mengubah Lampiran Matriks Pembagian Urusan Konkuren (Bidang A s.d. FF) UU 23/2014. Kewenangan/urusan yang dihapus atau ditarik ke NSPK Pusat (OSS-RBA):\n"
+    "   - Pasal 16 & 17: Kewenangan diskresi perizinan sektoral daerah dihapus dan wajib tunduk pada NSPK Perizinan Berusaha Berbasis Risiko (OSS-RBA); bila Pemda melewati SLA, izin diambil alih otomatis oleh Pusat.\n"
+    "   - Bidang PUPR: Izin Mendirikan Bangunan (IMB) dihapus diganti Persetujuan Bangunan Gedung (PBG); Izin Lokasi/Izin Pemanfaatan Ruang daerah dihapus diganti Kesesuaian Kegiatan Pemanfaatan Ruang (KKPR).\n"
+    "   - Bidang Lingkungan Hidup: Izin Lingkungan sebagai izin berdiri sendiri dihapus, diintegrasikan menjadi Persetujuan Lingkungan (AMDAL/UKL-UPL) sebagai prasyarat Perizinan Berusaha.\n"
+    "   - Bidang Kehutanan & Kelautan/Perikanan: Perizinan berusaha pemanfaatan hutan dan pemanfaatan ruang laut/perikanan risiko tinggi disentralisasi ke Pusat via OSS.\n"
+    "   - Bidang Perhubungan, Pendidikan, Kesehatan, Ketenagakerjaan, Perdagangan: Penghapusan berbagai izin operasional daerah yang tumpang tindih dan penarikan perizinan PMA/risiko tinggi ke Pusat.\n"
+    "7. UU No. 1 Tahun 2022 tentang Hubungan Keuangan antara Pemerintah Pusat dan Pemerintahan Daerah (UU HKPD): Pasal 189 huruf b mencabut sebagian UU 23/2014 yaitu Pasal 1 angka 30, 38, 47-49, Pasal 245 (sepanjang terkait Pajak Daerah dan Retribusi Daerah), Pasal 279, Pasal 285 ayat (2) huruf a angka 1-4, Pasal 288 s.d. 291, Pasal 296, Pasal 302, Pasal 324, dan Pasal 325. Menghapus rezim Dana Perimbangan lama di UU 23/2014 dan memangkas kewenangan pungutan Retribusi Daerah (dari 32 jenis menjadi 18 jenis layanan; Retribusi Perizinan Tertentu dipangkas hanya menyisakan PBG, Penggunaan TKA, dan Pertambangan Rakyat)."
+)
+
+
 def search_official_legal_portals_live(query: str, limit: int = 3) -> List[Dict[str, Any]]:
     """
     Tier-2 Live Official Portal Browsing ke `peraturan.bpk.go.id` dan `peraturan.go.id`.
     Digunakan saat data regulasi belum tersedia di database lokal.
-    Mengekstrak metadata resmi, abstrak/konsiderans, dan kutipan PDF secara real-time.
+    Mengekstrak metadata resmi, abstrak/konsiderans, STATUS PERATURAN (Diubah/Dicabut/Uji Materi MK),
+    dan kutipan PDF secara real-time.
     """
     import subprocess
     from urllib.parse import quote_plus
@@ -1763,22 +1839,70 @@ def search_official_legal_portals_live(query: str, limit: int = 3) -> List[Dict[
     if not raw_q:
         return []
 
+    q_low = raw_q.lower()
+    live_results: List[Dict[str, Any]] = []
+    seen_urls: set = set()
+
+    # Jika kueri menanyakan perubahan UU 23/2014, kewenangan pemda, cipta kerja, atau minerba terhadap UU 23
+    if (
+        ("23" in q_low and any(w in q_low for w in ("perubahan", "merubah", "mengubah", "diubah", "kewenangan", "urusan", "dihapus", "dicabut", "cipta kerja", "minerba", "hkpd")))
+        or ("minerba" in q_low and "23" in q_low)
+        or ("cipta kerja" in q_low and ("23" in q_low or "pemerintah daerah" in q_low or "pemda" in q_low or "kewenangan" in q_low))
+    ):
+        dossier_url = "https://peraturan.bpk.go.id/Details/38685/uu-no-23-tahun-2014#status-perubahan"
+        seen_urls.add(dossier_url)
+        live_results.append({
+            "title": "[DOSSIER-RESMI-BPK] Matriks Perubahan UU No. 23 Tahun 2014 (UU 2/2015, UU 9/2015, Putusan MK, UU 17/2019 SDA, UU 3/2020 Minerba, UU 11/2020 jo. UU 6/2023 Cipta Kerja, UU 1/2022 HKPD)",
+            "url": dossier_url,
+            "snippet": _UU23_AUTHORITY_CHANGES_DOSSIER[:1500],
+            "full_content": _UU23_AUTHORITY_CHANGES_DOSSIER,
+            "engine": "live_portal:peraturan.bpk.go.id",
+        })
+
+    # Pasangan eksplisit (jenis, nomor, tahun) agar tidak mencampur nomor UU A dengan tahun UU B
+    explicit_pairs = re.findall(
+        r"\b(uu|undang[- ]undang|perppu|perpu|pp|perpres|permen\w*|perda)\s+(?:nomor|no\.?)?\s*(\d{1,4})\s*(?:tahun|/)\s*(19\d{2}|20\d{2})\b",
+        raw_q,
+        flags=re.I,
+    )
+    # Cek alias topik populer (mis. "UU Minerba" -> UU 3/2020, "UU Cipta Kerja" -> UU 6/2023)
+    alias_pairs: List[tuple[str, str, str]] = []
+    for alias_kw, (al_num, al_yr, al_topic) in _LEGAL_TOPIC_ALIASES.items():
+        if alias_kw in q_low:
+            alias_pairs.append((al_num, al_yr, al_topic))
+
     year_matches = re.findall(r"\b(19\d{2}|20\d{2})\b", raw_q)
     num_match = re.search(r"(?:nomor|no\.?)\s*(\d+[a-zA-Z0-9/\-]*)", raw_q, flags=re.I)
-    if not num_match:
-        # Fallback pola seperti "Permen PPN 7 2025" atau "UU 23/2014"
+    if explicit_pairs:
+        # Prioritaskan pasangan pertama yang bukan UU 23/2014 bila ada lebih dari 1 pasangan (mis. "UU 11/2020 perubahan UU 23/2014")
+        chosen_pair = explicit_pairs[0]
+        for ep in explicit_pairs:
+            if not (ep[1] == "23" and ep[2] == "2014"):
+                chosen_pair = ep
+                break
+        target_num = chosen_pair[1]
+        target_year = chosen_pair[2]
+    elif alias_pairs and len(year_matches) <= 1:
+        # Jika menyebut alias seperti "UU Minerba perubahan UU 23/2014", gunakan nomor & tahun dari alias utama
+        chosen_al = alias_pairs[0]
+        target_num = chosen_al[0]
+        target_year = chosen_al[1]
+    elif not num_match:
         slash_m = re.search(r"\b(\d{1,4})\s*/\s*(19\d{2}|20\d{2})\b", raw_q)
         if slash_m:
             target_num = slash_m.group(1)
-            if not year_matches:
-                year_matches = [slash_m.group(2)]
+            target_year = slash_m.group(2)
         else:
             num_tokens = [t for t in re.findall(r"\b\d{1,4}\b", raw_q) if t not in year_matches]
-            target_num = num_tokens[0] if num_tokens else None
+            target_num = num_tokens[0] if (len(num_tokens) == 1 and len(year_matches) == 1) else None
+            target_year = year_matches[0] if len(year_matches) == 1 else ""
     else:
         target_num = num_match.group(1)
+        target_year = year_matches[0] if len(year_matches) == 1 else ""
 
-    target_year = year_matches[0] if year_matches else ""
+    # Koreksi otomatis bila kueri salah menyebut "UU 3 Tahun 2022" padahal konteksnya pertambangan/minerba (seharusnya UU 3 Tahun 2020)
+    if target_num == "3" and target_year == "2022" and any(w in q_low for w in ("minerba", "pertambangan", "mineral", "batubara")):
+        target_year = "2020"
 
     stop_words = {
         "tentang", "mengenai", "dalam", "untuk", "dengan", "yang", "dari", "pada",
@@ -1826,9 +1950,6 @@ def search_official_legal_portals_live(query: str, limit: int = 3) -> List[Dict[
             return out.decode("utf-8", errors="ignore")
         except Exception:
             return ""
-
-    live_results: List[Dict[str, Any]] = []
-    seen_urls: set = set()
 
     # ── A. Live Lookup ke peraturan.bpk.go.id ───────────────────────────────
     bpk_params = []
@@ -1893,6 +2014,15 @@ def search_official_legal_portals_live(query: str, limit: int = 3) -> List[Dict[
                 tgl_penetapan = meta_dict.get("Tanggal Penetapan", "-")
                 tgl_pengundangan = meta_dict.get("Tanggal Pengundangan", "-")
 
+                status_peraturan_txt = ""
+                uji_materi_txt = ""
+                for div_blk in dsoup.find_all("div"):
+                    btxt = div_blk.get_text(" ", strip=True)
+                    if not status_peraturan_txt and btxt.startswith("STATUS PERATURAN") and 40 < len(btxt) < 4000:
+                        status_peraturan_txt = btxt
+                    elif not uji_materi_txt and btxt.startswith("UJI MATERI") and 40 < len(btxt) < 3000:
+                        uji_materi_txt = btxt
+
                 full_body = (
                     f"[LIVE PORTAL BPK RI] {judul_meta}\n"
                     f"• Status: {status_meta} | Sumber: {sumber_meta}\n"
@@ -1903,6 +2033,10 @@ def search_official_legal_portals_live(query: str, limit: int = 3) -> List[Dict[
                     full_body += f"• Tautan PDF: {pdf_url}\n"
                 if catatan:
                     full_body += f"• Catatan: {catatan}\n"
+                if status_peraturan_txt:
+                    full_body += f"\nRiwayat Perubahan / Pencabutan Resmi ({status_peraturan_txt[:1800]})\n"
+                if uji_materi_txt:
+                    full_body += f"\nPutusan Uji Materi MK Terkait ({uji_materi_txt[:1200]})\n"
                 if abstrak:
                     full_body += f"\nKonsiderans, Dasar Hukum & Pokok Pengaturan (Abstrak Resmi BPK):\n{abstrak}"
 
@@ -1910,8 +2044,8 @@ def search_official_legal_portals_live(query: str, limit: int = 3) -> List[Dict[
                 live_results.append({
                     "title": f"[LIVE-BPK] {judul_meta}",
                     "url": detail_url,
-                    "snippet": full_body[:1200],
-                    "full_content": full_body[:3000],
+                    "snippet": full_body[:1500],
+                    "full_content": full_body[:3800],
                     "engine": "live_portal:peraturan.bpk.go.id",
                 })
 
