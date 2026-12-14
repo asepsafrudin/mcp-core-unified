@@ -151,7 +151,15 @@ class DynamicMCPRegistry:
             return [
                 self.get_modular_stdio_tool(
                     "core",
-                    allowed_tools=["list_dir", "read_file", "write_file", "run_tests", "run_lint"],
+                    allowed_tools=[
+                        "list_dir",
+                        "read_file",
+                        "write_file",
+                        "run_tests",
+                        "run_lint",
+                        "gdrive_index_refresh",
+                        "gdrive_tree_refresh",
+                    ],
                 ),
                 self.get_modular_stdio_tool("document"),
                 self.get_modular_stdio_tool("memory", allowed_tools=["memory_search", "memory_save", "db_select"]),
