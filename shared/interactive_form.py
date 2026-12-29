@@ -195,3 +195,261 @@ def parse_interactive_form_submission(message_text: str) -> dict[str, Any] | Non
         if isinstance(payload, dict) and payload.get("type") == "interactive_form_submission":
             return payload
     return None
+
+
+ULA_KANAL_OPTIONS: tuple[FieldOption, ...] = (
+    FieldOption(label="Loket Fisik", value="FISIK_LOKET"),
+    FieldOption(label="Kurir", value="KURIR"),
+    FieldOption(label="WhatsApp", value="WHATSAPP"),
+    FieldOption(label="Lainnya", value="LAINNYA"),
+)
+
+ULA_KATEGORI_OPTIONS: tuple[FieldOption, ...] = (
+    FieldOption(label="Eksternal (0001/L/YYYY)", value="EKSTERNAL"),
+    FieldOption(label="Internal (0001/Unit/Bangda/YYYY)", value="INTERNAL"),
+)
+
+ULA_SIFAT_OPTIONS: tuple[FieldOption, ...] = (
+    FieldOption(label="Biasa", value="BIASA"),
+    FieldOption(label="Penting", value="PENTING"),
+    FieldOption(label="Kilat", value="KILAT"),
+    FieldOption(label="Rahasia", value="RAHASIA"),
+)
+
+ULA_UNIT_OPTIONS: tuple[FieldOption, ...] = (
+    FieldOption(label="Ditjen Bina Bangda (Umum)", value="DITJEN_BINA_BANGDA"),
+    FieldOption(label="Sekretariat Ditjen (Setditjen)", value="SETDITJEN"),
+    FieldOption(label="Direktorat PEIPD", value="DIT_PEIPD"),
+    FieldOption(label="Direktorat SUPD I", value="DIT_SUPD_I"),
+    FieldOption(label="Direktorat SUPD II", value="DIT_SUPD_II"),
+    FieldOption(label="Direktorat SUPD III", value="DIT_SUPD_III"),
+    FieldOption(label="Direktorat SUPD IV", value="DIT_SUPD_IV"),
+)
+
+
+def _sanitize_text_default(prefill: dict[str, Any], key: str, max_len: int = 1000) -> str | None:
+    val = prefill.get(key)
+    if val is None:
+        return None
+    text = str(val).strip()
+    if not text or text == "-" or text.startswith("(Belum terdeteksi"):
+        return None
+    return text[:max_len]
+
+
+def _sanitize_option_default(
+    prefill: dict[str, Any],
+    key: str,
+    options: tuple[FieldOption, ...],
+    fallback: str | None = None,
+) -> str | None:
+    val = prefill.get(key)
+    if val is not None:
+        upper = str(val).strip().upper()
+        valid_values = {opt.value for opt in options}
+        if upper in valid_values:
+            return upper
+    return fallback
+
+
+def _sanitize_multi_option_default(
+    prefill: dict[str, Any],
+    key: str,
+    options: tuple[FieldOption, ...],
+) -> list[str] | None:
+    raw = prefill.get(key)
+    if not isinstance(raw, list):
+        return None
+    valid_values = {opt.value for opt in options}
+    cleaned = [str(item).strip().upper() for item in raw if str(item).strip().upper() in valid_values]
+    return cleaned or None
+
+
+def build_ula_intake_form(
+    form_id: str = "ula_intake_form",
+    prefill: dict[str, Any] | None = None,
+) -> InteractiveFormContract:
+    """Builder formulir input surat baru & verifikasi pratinjau OCR untuk Loket ULA."""
+    data = prefill or {}
+    return InteractiveFormContract(
+        form_id=form_id,
+        title="Registrasi Surat Masuk — Loket ULA Bangda",
+        description=(
+            "Periksa atau lengkapi metadata surat sebelum disimpan permanen ke buku register "
+            "ULA dan diterbitkan nomor resinya."
+        ),
+        submit_label="Simpan ke Register ULA",
+        cancel_label="Batal",
+        fields=[
+            FormFieldSchema(
+                id="kanal_asal",
+                type="segmented",
+                label="Kanal Kedatangan",
+                required=True,
+                defaultValue=_sanitize_option_default(
+                    data, "kanal_asal", ULA_KANAL_OPTIONS, fallback="FISIK_LOKET"
+                ),
+                options=list(ULA_KANAL_OPTIONS),
+            ),
+            FormFieldSchema(
+                id="kategori_berkas",
+                type="segmented",
+                label="Kategori Berkas",
+                required=True,
+                defaultValue=_sanitize_option_default(
+                    data, "kategori_berkas", ULA_KATEGORI_OPTIONS, fallback="EKSTERNAL"
+                ),
+                options=list(ULA_KATEGORI_OPTIONS),
+            ),
+            FormFieldSchema(
+                id="pengirim",
+                type="text",
+                label="Instansi / Pejabat Pengirim",
+                placeholder="Contoh: Bappeda Provinsi Jawa Barat",
+                required=True,
+                defaultValue=_sanitize_text_default(data, "pengirim", max_len=300),
+                validation=FieldValidation(minLength=2, maxLength=300),
+            ),
+            FormFieldSchema(
+                id="perihal",
+                type="textarea",
+                label="Perihal Surat",
+                placeholder="Ringkasan pokok/perihal surat",
+                required=True,
+                defaultValue=_sanitize_text_default(data, "perihal", max_len=1000),
+                validation=FieldValidation(minLength=3, maxLength=1000),
+            ),
+            FormFieldSchema(
+                id="sifat_surat",
+                type="segmented",
+                label="Sifat Surat",
+                required=True,
+                defaultValue=_sanitize_option_default(
+                    data, "sifat_surat", ULA_SIFAT_OPTIONS, fallback="BIASA"
+                ),
+                options=list(ULA_SIFAT_OPTIONS),
+            ),
+            FormFieldSchema(
+                id="unit_tujuan",
+                type="select",
+                label="Unit Tujuan Utama (Bangda)",
+                required=True,
+                defaultValue=_sanitize_option_default(
+                    data, "unit_tujuan", ULA_UNIT_OPTIONS, fallback="DITJEN_BINA_BANGDA"
+                ),
+                options=list(ULA_UNIT_OPTIONS),
+            ),
+            FormFieldSchema(
+                id="unit_tujuan_list",
+                type="checkbox",
+                label="Unit Terkait / Multi-Unit (Opsional)",
+                description="Centang apabila surat perlu didisposisikan ke lebih dari satu unit kerja.",
+                required=False,
+                defaultValue=_sanitize_multi_option_default(
+                    data, "unit_tujuan_list", ULA_UNIT_OPTIONS
+                ),
+                options=list(ULA_UNIT_OPTIONS),
+            ),
+            FormFieldSchema(
+                id="catatan_loket",
+                type="textarea",
+                label="Catatan Loket (Opsional)",
+                placeholder="Nomor surat asli, kelengkapan lampiran, atau catatan petugas penerima",
+                required=False,
+                defaultValue=_sanitize_text_default(data, "catatan_loket", max_len=1000),
+                validation=FieldValidation(maxLength=1000),
+            ),
+        ],
+    )
+
+
+def build_ula_koreksi_form(
+    form_id: str = "ula_koreksi_form",
+    prefill: dict[str, Any] | None = None,
+) -> InteractiveFormContract:
+    """Builder formulir koreksi metadata surat ULA pasca-registrasi (non-destruktif)."""
+    data = prefill or {}
+    return InteractiveFormContract(
+        form_id=form_id,
+        title="Koreksi Metadata Surat — Loket ULA Bangda",
+        description=(
+            "Perbarui metadata tiket intake secara non-destruktif tanpa mengubah transkripsi "
+            "verbatim sumber."
+        ),
+        submit_label="Terapkan Koreksi",
+        cancel_label="Batal",
+        fields=[
+            FormFieldSchema(
+                id="intake_id",
+                type="text",
+                label="ID Tiket Intake / Nomor Resi",
+                placeholder="Contoh: ULA-INTAKE-20261228-ABC123 atau 0001/L/2026",
+                required=True,
+                defaultValue=_sanitize_text_default(data, "intake_id", max_len=120),
+                validation=FieldValidation(minLength=3, maxLength=120),
+            ),
+            FormFieldSchema(
+                id="pengirim",
+                type="text",
+                label="Instansi / Pejabat Pengirim",
+                required=False,
+                defaultValue=_sanitize_text_default(data, "pengirim", max_len=300),
+                validation=FieldValidation(maxLength=300),
+            ),
+            FormFieldSchema(
+                id="perihal",
+                type="textarea",
+                label="Perihal Surat",
+                required=False,
+                defaultValue=_sanitize_text_default(data, "perihal", max_len=1000),
+                validation=FieldValidation(maxLength=1000),
+            ),
+            FormFieldSchema(
+                id="sifat_surat",
+                type="segmented",
+                label="Sifat Surat",
+                required=False,
+                defaultValue=_sanitize_option_default(
+                    data, "sifat_surat", ULA_SIFAT_OPTIONS, fallback=None
+                ),
+                options=list(ULA_SIFAT_OPTIONS),
+            ),
+            FormFieldSchema(
+                id="unit_tujuan",
+                type="select",
+                label="Unit Tujuan Utama (Bangda)",
+                required=False,
+                defaultValue=_sanitize_option_default(
+                    data, "unit_tujuan", ULA_UNIT_OPTIONS, fallback=None
+                ),
+                options=list(ULA_UNIT_OPTIONS),
+            ),
+            FormFieldSchema(
+                id="unit_tujuan_list",
+                type="checkbox",
+                label="Unit Terkait / Multi-Unit (Opsional)",
+                required=False,
+                defaultValue=_sanitize_multi_option_default(
+                    data, "unit_tujuan_list", ULA_UNIT_OPTIONS
+                ),
+                options=list(ULA_UNIT_OPTIONS),
+            ),
+            FormFieldSchema(
+                id="catatan_loket",
+                type="textarea",
+                label="Catatan Loket",
+                required=False,
+                defaultValue=_sanitize_text_default(data, "catatan_loket", max_len=1000),
+                validation=FieldValidation(maxLength=1000),
+            ),
+            FormFieldSchema(
+                id="alasan_koreksi",
+                type="text",
+                label="Alasan Koreksi",
+                placeholder="Contoh: Penyesuaian unit tujuan sesuai disposisi pimpinan",
+                required=True,
+                defaultValue=_sanitize_text_default(data, "alasan_koreksi", max_len=300),
+                validation=FieldValidation(minLength=3, maxLength=300),
+            ),
+        ],
+    )
