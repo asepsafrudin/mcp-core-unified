@@ -64,6 +64,25 @@ MAX_BATCH_SIZE = int(
 
 _SESSION = requests.Session()
 
+# Konfigurasi sidecar Rust `services/embedding-worker` (Proposal 43).
+# Nonaktif secara default (opt-in via EMBEDDING_SIDECAR_ENABLED=true) dan
+# otomatis fallback ke Ollama bila sidecar tidak tersedia.
+SIDECAR_ENABLED = os.environ.get("EMBEDDING_SIDECAR_ENABLED", "").strip().lower() in {
+    "1",
+    "true",
+    "yes",
+    "on",
+}
+SIDECAR_ENDPOINT = str(
+    os.environ.get("EMBEDDING_SIDECAR_URL") or "http://127.0.0.1:8114"
+).rstrip("/")
+SIDECAR_TIMEOUT = float(
+    os.environ.get("EMBEDDING_SIDECAR_TIMEOUT") or DEFAULT_TIMEOUT
+)
+DEFAULT_RERANK_MODEL = str(
+    os.environ.get("EMBEDDING_RERANK_MODEL") or "jina-reranker-v2-base-multilingual"
+)
+
 # Batas pemotongan bertahap bila satu chunk melebihi konteks model embedding.
 TRUNCATE_STEPS: tuple[Optional[int], ...] = (None, 800, 600, 400)
 
@@ -84,12 +103,12 @@ def _raise_if_error(payload: object) -> None:
         raise ValueError(f"ollama_embed_error: {payload['error']}")
 
 
-def _embed_batch(
-    texts: Sequence[str], model: str, timeout: float
+def _embed_batch_at(
+    endpoint: str, texts: Sequence[str], model: str, timeout: float
 ) -> Optional[List[List[float]]]:
-    """Coba ``/api/embed``. Kembalikan ``None`` bila endpoint tidak tersedia."""
+    """Coba ``/api/embed`` pada endpoint target. Kembalikan ``None`` bila 404."""
     response = _SESSION.post(
-        f"{OLLAMA_ENDPOINT}/api/embed",
+        f"{endpoint}/api/embed",
         json={"model": model, "input": list(texts)},
         timeout=timeout,
     )
@@ -104,6 +123,13 @@ def _embed_batch(
             f"ollama_embed_count_mismatch: diminta={len(texts)} diterima={len(vectors)}"
         )
     return vectors
+
+
+def _embed_batch(
+    texts: Sequence[str], model: str, timeout: float
+) -> Optional[List[List[float]]]:
+    """Coba ``/api/embed`` pada Ollama. Kembalikan ``None`` bila endpoint tidak tersedia."""
+    return _embed_batch_at(OLLAMA_ENDPOINT, texts, model, timeout)
 
 
 def _embed_single_legacy(text: str, model: str, timeout: float) -> List[float]:
@@ -179,6 +205,21 @@ def get_embeddings(
     vectors: List[List[float]] = []
     for offset in range(0, len(batch), MAX_BATCH_SIZE):
         window = batch[offset:offset + MAX_BATCH_SIZE]
+        if SIDECAR_ENABLED:
+            try:
+                sidecar_part = _embed_batch_at(
+                    SIDECAR_ENDPOINT, window, chosen, SIDECAR_TIMEOUT
+                )
+                if sidecar_part is not None:
+                    vectors.extend(sidecar_part)
+                    continue
+            except Exception as exc:  # noqa: BLE001 - fallback otomatis ke Ollama
+                logger.warning(
+                    "embedding_sidecar_fallback: model=%s size=%d error=%s",
+                    chosen,
+                    len(window),
+                    str(exc),
+                )
         try:
             part = _embed_batch(window, chosen, DEFAULT_TIMEOUT)
         except Exception as exc:  # noqa: BLE001 - fallback per teks untuk kelompok ini
@@ -199,3 +240,68 @@ def get_embedding(text: str, model: Optional[str] = None) -> List[float]:
     """Hitung embedding satu teks (kompatibel dengan pemanggil lama)."""
     vectors = get_embeddings([text], model=model)
     return vectors[0] if vectors else []
+
+
+def rerank_documents(
+    query: str,
+    documents: Sequence[str],
+    top_n: Optional[int] = None,
+    model: Optional[str] = None,
+    return_documents: bool = False,
+    fallback_on_error: bool = True,
+) -> List[dict]:
+    """Susun ulang dokumen kandidat memakai cross-encoder ``/v1/rerank`` pada sidecar.
+
+    Jika sidecar tidak aktif/gagal dan ``fallback_on_error=True``, mengembalikan urutan
+    awal dokumen tanpa melempar pengecualian agar alur pencarian tetap tangguh.
+    """
+    docs = [d if isinstance(d, str) else str(d) for d in documents]
+    if not docs:
+        return []
+
+    limit = len(docs) if top_n is None else max(0, min(int(top_n), len(docs)))
+    fallback_items = [
+        {
+            "index": idx,
+            "relevance_score": 0.0,
+            **({"document": docs[idx]} if return_documents else {}),
+        }
+        for idx in range(limit)
+    ]
+
+    if not SIDECAR_ENABLED:
+        return fallback_items
+
+    chosen = model or DEFAULT_RERANK_MODEL
+    payload = {
+        "model": chosen,
+        "query": query,
+        "documents": docs,
+        "return_documents": return_documents,
+    }
+    if top_n is not None:
+        payload["top_n"] = int(top_n)
+
+    try:
+        response = _SESSION.post(
+            f"{SIDECAR_ENDPOINT}/v1/rerank",
+            json=payload,
+            timeout=SIDECAR_TIMEOUT,
+        )
+        body = response.json()
+        _raise_if_error(body)
+        response.raise_for_status()
+        results = body.get("results")
+        if not isinstance(results, list):
+            raise ValueError("sidecar_rerank_invalid_results")
+        return results
+    except Exception as exc:  # noqa: BLE001
+        if not fallback_on_error:
+            raise
+        logger.warning(
+            "rerank_sidecar_fallback: model=%s docs=%d error=%s",
+            chosen,
+            len(docs),
+            str(exc),
+        )
+        return fallback_items

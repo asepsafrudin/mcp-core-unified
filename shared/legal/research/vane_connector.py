@@ -50,7 +50,7 @@ logger = logging.getLogger(__name__)
 # KONFIGURASI DEFAULT & UPSTREAM ENDPOINTS
 # ============================================================
 VANE_API_URL = os.environ.get("VANE_API_URL", "http://localhost:3002")
-SEARXNG_URL  = os.environ.get("SEARXNG_URL",  "http://localhost:8091")
+SEARXNG_URL  = os.environ.get("SEARXNG_URL",  "http://localhost:8080")
 EXA_API_URL  = "https://api.exa.ai/search"
 EXA_API_KEY  = os.environ.get("EXA_API_KEY", "")
 TAVILY_API_URL = "https://api.tavily.com/search"
@@ -266,7 +266,7 @@ class VaneConnector:
 
         should_close = False
         if client is None:
-            timeout_sec = 75.0 if mode == "quality" else (45.0 if mode == "balanced" else 25.0)
+            timeout_sec = 55.0 if mode == "quality" else (38.0 if mode == "balanced" else 22.0)
             client = httpx.AsyncClient(timeout=timeout_sec)
             should_close = True
 
@@ -374,7 +374,11 @@ class VaneConnector:
                     "categories": "general",
                     "pageno":     1,
                 },
-                headers={"User-Agent": "MCP-Research-Agent/2.0"},
+                headers={
+                    "User-Agent": "MCP-Research-Agent/2.0",
+                    "X-Forwarded-For": "127.0.0.1",
+                    "X-Real-IP": "127.0.0.1",
+                },
             )
             resp.raise_for_status()
             raw = resp.json().get("results", [])

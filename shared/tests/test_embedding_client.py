@@ -12,8 +12,10 @@ from shared import embedding_client
 from shared.embedding_client import (
     DEFAULT_EMBED_MODEL,
     OLLAMA_ENDPOINT,
+    SIDECAR_ENDPOINT,
     get_embedding,
     get_embeddings,
+    rerank_documents,
 )
 
 
@@ -131,3 +133,41 @@ class TestEmbeddingClient:
     def test_ollama_endpoint_default(self):
         """Test default Ollama endpoint"""
         assert OLLAMA_ENDPOINT == "http://localhost:11434"
+
+    def test_sidecar_embed_dan_fallback_ke_ollama(self, monkeypatch):
+        """Saat sidecar aktif dan sehat, permintaan diarahkan ke sidecar; jika gagal fallback ke Ollama."""
+        monkeypatch.setattr(embedding_client, "SIDECAR_ENABLED", True)
+        sidecar_ok = _response({"embeddings": [[0.7, 0.8]]})
+
+        with patch.object(embedding_client._SESSION, "post", return_value=sidecar_ok) as mock_post:
+            vec = get_embedding("Halo sidecar")
+
+        assert vec == [0.7, 0.8]
+        assert mock_post.call_args[0][0] == f"{SIDECAR_ENDPOINT}/api/embed"
+
+        ollama_ok = _response({"embeddings": [[0.1, 0.2]]})
+        with patch.object(
+            embedding_client._SESSION,
+            "post",
+            side_effect=[RuntimeError("connection refused"), ollama_ok],
+        ) as mock_post:
+            vec_fb = get_embedding("Fallback test")
+
+        assert vec_fb == [0.1, 0.2]
+        assert mock_post.call_args_list[0][0][0] == f"{SIDECAR_ENDPOINT}/api/embed"
+        assert mock_post.call_args_list[1][0][0] == f"{OLLAMA_ENDPOINT}/api/embed"
+
+    def test_rerank_documents_sidecar_dan_fallback(self, monkeypatch):
+        """rerank_documents memakai /v1/rerank saat aktif dan fallback aman saat gagal."""
+        monkeypatch.setattr(embedding_client, "SIDECAR_ENABLED", False)
+        fb = rerank_documents("q", ["doc0", "doc1", "doc2"], top_n=2, return_documents=True)
+        assert [x["index"] for x in fb] == [0, 1]
+        assert fb[0]["document"] == "doc0"
+
+        monkeypatch.setattr(embedding_client, "SIDECAR_ENABLED", True)
+        ok_res = _response({"results": [{"index": 1, "relevance_score": 0.95}]})
+        with patch.object(embedding_client._SESSION, "post", return_value=ok_res) as mock_post:
+            ranked = rerank_documents("q", ["doc0", "doc1"], top_n=1)
+
+        assert ranked == [{"index": 1, "relevance_score": 0.95}]
+        assert mock_post.call_args[0][0] == f"{SIDECAR_ENDPOINT}/v1/rerank"
