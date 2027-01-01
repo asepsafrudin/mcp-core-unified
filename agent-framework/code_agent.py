@@ -97,6 +97,12 @@ class MAFCodeAgent:
             f"Rule 2: Keep code clean, preserve documentation, follow existing patterns.\n"
             f"Rule 3: Adhere to storage isolation (write data/reports to storage/ only)."
         )
+        if self.profile == "coding":
+            instructions += (
+                "\nRule 4: Prefer octofs_* tools (octofs_tree/read/search/edit/patch/git) "
+                "for safe repository navigation and edits, and run validate_syntax / "
+                "run_tests / run_lint before concluding code changes."
+            )
         if self.profile in ("gdrive-index", "gdrive_index", "gdrive"):
             instructions += (
                 "\nRule 4: For GDrive tree tasks, use gdrive_tree_refresh with "

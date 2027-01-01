@@ -40,12 +40,30 @@ def test_model_client_factory():
 def test_mcp_registry():
     print("Testing DynamicMCPRegistry...")
     registry = DynamicMCPRegistry()
-    
+    rust_hub_bin = REPO_ROOT / "target" / "release" / "mcp-rust-hub"
+    exec_engine_bin = REPO_ROOT / "target" / "release" / "mcp-execution-engine"
+
     # Test stdio tool instantiation
     stdio_tool = registry.get_unified_stdio_tool(allowed_tools=["query_db", "describe_table"])
     assert stdio_tool is not None, "Failed to instantiate MCPStdioTool"
     assert stdio_tool.name == "mcp-unified"
-    print("  ✓ MCPStdioTool configured for mcp-unified")
+    if rust_hub_bin.is_file():
+        assert stdio_tool.command == str(rust_hub_bin), "Expected core stdio tool to use mcp-rust-hub"
+    print("  ✓ MCPStdioTool configured for core/mcp-unified")
+
+    # Decision server remains Python (scikit-learn)
+    decision_tool = registry.get_modular_stdio_tool("decision")
+    assert "servers.stdio_runner" in decision_tool.args
+    print("  ✓ Decision server stdio tool routed to Python stdio_runner")
+
+    # Test coding profile includes fs (octofs) + execution engine when built
+    coding_tools = registry.get_tools_for_profile("coding")
+    coding_names = {t.name for t in coding_tools}
+    assert "mcp-fs" in coding_names, "Coding profile must include mcp-fs (octofs)"
+    assert "mcp-core" in coding_names
+    if exec_engine_bin.is_file():
+        assert "mcp-execution-engine" in coding_names, "Coding profile must include mcp-execution-engine"
+    print(f"  ✓ Coding profile tools verified: {sorted(coding_names)}")
 
     # Test profile tools
     legal_tools = registry.get_tools_for_profile("legal")
