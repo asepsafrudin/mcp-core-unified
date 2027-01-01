@@ -49,7 +49,7 @@ def test_mcp_registry():
     assert stdio_tool.name == "mcp-unified"
     if rust_hub_bin.is_file():
         assert stdio_tool.command == str(rust_hub_bin), "Expected core stdio tool to use mcp-rust-hub"
-    print("  ✓ MCPStdioTool configured for core/mcp-unified")
+    print("  ✓ MCPStdioTool shim mcp-unified terkonfigurasi (mcp-rust-hub / servers.stdio_runner)")
 
     # Decision server remains Python (scikit-learn)
     decision_tool = registry.get_modular_stdio_tool("decision")
